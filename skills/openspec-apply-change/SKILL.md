@@ -23,7 +23,7 @@ Implement tasks from an OpenSpec change. If the work is in a registered OpenSpec
 4. **Run the build loop.** Work the whole change on one branch and worktree per [ume-implement](../ume-implement/SKILL.md) Start rules. For each pending unit (for `wayfinder-driven`, the single selected cycle):
    - **Delegate** the unit to the delegate named by the user's rules with its scope, success criteria, and spec proof scenario.
    - **Check & review:** run `mechanical_check.py` on the changed lines (`ume-conventions`), then run [ume-review](../ume-review/SKILL.md); return defects to the delegate.
-   - **Verify** the scenario on the surface named by the spec (comparing UI against the linked Penpot board via `visual-proof` + `ume-ui-review` when UI changed) and clear the [proof gate](../ume-implement/references/proof-gate.md).
+   - **Verify** the scenario on the surface named by the spec (comparing UI against the linked Penpot board via `visual-proof` + `ume-ui-review` when UI changed) and clear the [proof gate](../ume-implement/references/proof-gate.md); its visual proof covers what this unit changed (headless output for a backend-only unit).
    - **Commit** the unit, then mark its checkbox `- [x]` in `tasks.md`.
    - For `wayfinder-driven`, **stop after that one cycle**; for task-level schemas, continue until done or blocked.
 5. **Pause on gaps or blockers:**
