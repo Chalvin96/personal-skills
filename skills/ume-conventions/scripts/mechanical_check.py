@@ -144,6 +144,11 @@ K_MIGRATION_DESTRUCTIVE_CALLS = {
     "DeleteModel",
     "RemoveField",
 }
+K_JS_MAP_CALL = re.compile(r"\.map\s*\(")
+K_JS_HOOK_DECL = re.compile(
+    r"\b(?:function\s+use[A-Z][\w$]*|(?:const|let|var)\s+use[A-Z][\w$]*\s*=)"
+)
+K_JS_NON_HOOK_DECL = re.compile(r"\b(?:function|class)\s+(?!use[A-Z][\w$]*\b)[A-Za-z_$][\w$]*")
 K_SUBPROCESS_CALLS = {
     "subprocess.run",
     "subprocess.Popen",
@@ -252,6 +257,8 @@ class Checker:
 def main() -> int:
     args = _parse_args()
     if args.list_rules:
+        print("| Rule | Enforced Check |")
+        print("| --- | --- |")
         for rule_id, summary in K_RULE_CATALOG.items():
             print(f"| `{rule_id}` | {summary} |")
         return 0
@@ -950,10 +957,12 @@ def _check_python(
         "dill.loads",
         "yaml.unsafe_load",
     }
+    import_aliases = _collect_python_import_aliases(tree)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        qualified = _build_qualified_name(node.func)
+        raw_qualified = _build_qualified_name(node.func)
+        qualified = _resolve_qualified_name(raw_qualified, import_aliases)
         if qualified in unsafe_calls or (qualified == "yaml.load" and not _is_safe_yaml_loader(node)):
             checker.emit(
                 path,
@@ -993,8 +1002,7 @@ def _check_python(
             )
         if qualified in {"datetime.utcnow", "datetime.datetime.utcnow"} or (
             qualified in {"datetime.now", "datetime.datetime.now"}
-            and not node.args
-            and not _has_keyword(node, "tz")
+            and _is_naive_datetime_now(node)
         ):
             checker.emit(
                 path,
@@ -1277,6 +1285,9 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
             original_lines,
         )
 
+    map_lines = _find_js_map_lines(code_lines) if react_evidence else set()
+    hook_lines = _find_js_hook_lines(code_lines) if react_evidence else set()
+
     for number, (line, code) in enumerate(zip(comment_free_lines, code_lines), 1):
         if re.search(r"(?::\s*any\b|\bas\s+any\b|<\s*any\s*>|\bArray\s*<\s*any\s*>)", code):
             checker.emit(
@@ -1341,7 +1352,7 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
-        if react_evidence and re.search(r"\bkey\s*=\s*\{\s*(?:index|idx|i)\s*\}", code):
+        if react_evidence and number in map_lines and re.search(r"\bkey\s*=\s*\{\s*(?:index|idx|i)\s*\}", code):
             checker.emit(
                 path,
                 number,
@@ -1353,11 +1364,8 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
         if (
             react_evidence
             and not test_source
+            and number not in hook_lines
             and re.search(r"\buseContext\s*\(", code)
-            and not re.search(
-                r"\b(?:function\s+use[A-Z][\w$]*|(?:const|let)\s+use[A-Z][\w$]*\s*=)",
-                "\n".join(code_lines[max(0, number - 8) : number]),
-            )
         ):
             checker.emit(
                 path,
@@ -1622,6 +1630,98 @@ def _collect_repo_python_imports(source_paths: list[tuple[str, Path]]) -> set[st
                 if top in targets:
                     modules.add(top)
     return modules
+
+
+def _collect_python_import_aliases(tree: ast.AST) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".", 1)[0]
+                aliases[bound] = alias.name if alias.asname else bound
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                bound = alias.asname or alias.name
+                aliases[bound] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _resolve_qualified_name(qualified: str, aliases: dict[str, str]) -> str:
+    if not qualified:
+        return ""
+    head, sep, tail = qualified.partition(".")
+    target = aliases.get(head)
+    if not target:
+        return qualified
+    return f"{target}.{tail}" if sep else target
+
+
+def _is_naive_datetime_now(node: ast.Call) -> bool:
+    if node.args:
+        first = node.args[0]
+        return isinstance(first, ast.Constant) and first.value is None
+    for kw in node.keywords:
+        if kw.arg == "tz":
+            return isinstance(kw.value, ast.Constant) and kw.value.value is None
+    return True
+
+
+def _find_js_map_lines(code_lines: list[str]) -> set[int]:
+    map_lines: set[int] = set()
+    paren_depth = 0
+    map_depths: list[int] = []
+    for number, code in enumerate(code_lines, 1):
+        in_map = bool(map_depths)
+        open_positions = {match.end() - 1 for match in K_JS_MAP_CALL.finditer(code)}
+        for pos, ch in enumerate(code):
+            if ch == "(":
+                paren_depth += 1
+                if pos in open_positions:
+                    map_depths.append(paren_depth)
+                    in_map = True
+            elif ch == ")":
+                if map_depths and map_depths[-1] == paren_depth:
+                    map_depths.pop()
+                paren_depth = max(0, paren_depth - 1)
+        if in_map:
+            map_lines.add(number)
+    return map_lines
+
+
+def _find_js_hook_lines(code_lines: list[str]) -> set[int]:
+    hook_lines: set[int] = set()
+    brace_depth = 0
+    hook_depths: list[int] = []
+    pending_base_depth: int | None = None
+    for number, code in enumerate(code_lines, 1):
+        stripped = code.strip()
+        if pending_base_depth is not None and K_JS_NON_HOOK_DECL.search(code):
+            pending_base_depth = None
+        is_hook_decl = bool(K_JS_HOOK_DECL.search(code))
+        base_depth = brace_depth
+        if is_hook_decl:
+            pending_base_depth = base_depth
+        in_hook = bool(hook_depths) or pending_base_depth is not None
+        for ch in code:
+            if ch == "{":
+                brace_depth += 1
+            elif ch == "}":
+                brace_depth = max(0, brace_depth - 1)
+                while hook_depths and hook_depths[-1] > brace_depth:
+                    hook_depths.pop()
+        if pending_base_depth is not None:
+            if brace_depth > pending_base_depth:
+                hook_depths.append(pending_base_depth + 1)
+                pending_base_depth = None
+            elif brace_depth == pending_base_depth and (
+                stripped.endswith(";") or stripped.endswith("}")
+            ):
+                pending_base_depth = None
+        if in_hook or bool(hook_depths):
+            hook_lines.add(number)
+    return hook_lines
 
 
 def _parse_args() -> argparse.Namespace:

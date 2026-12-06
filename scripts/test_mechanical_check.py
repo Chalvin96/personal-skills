@@ -664,18 +664,44 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
             "UME-REACT004",
             self.rules("const list = items.map((x, index) => <li key={index}>{x}</li>);\n", "src/A.tsx", extras=react_pkg),
         )
+        self.assertIn(
+            "UME-REACT004",
+            self.rules("const list = items.map((x, idx) => (\n  <li key={idx}>{x}</li>\n));\n", "src/A.tsx", extras=react_pkg),
+        )
         self.assertNotIn(
             "UME-REACT004",
             self.rules("const list = items.map((x) => <li key={x.id}>{x.name}</li>);\n", "src/A.tsx", extras=react_pkg),
+        )
+        self.assertNotIn(
+            "UME-REACT004",
+            self.rules("const panel = <Panel key={index} />;\n", "src/A.tsx", extras=react_pkg),
         )
         self.assertIn(
             "UME-REACT005",
             self.rules("function Card() {\n  const v = useContext(ThemeContext);\n  return <div>{v}</div>;\n}\n", "src/A.tsx", extras=react_pkg),
         )
+        self.assertIn(
+            "UME-REACT005",
+            self.rules(
+                "function useTheme() {\n  return useContext(ThemeContext);\n}\nfunction Card() {\n  return <div>{useContext(ThemeContext)}</div>;\n}\n",
+                "src/A.tsx",
+                extras=react_pkg,
+            ),
+        )
         self.assertNotIn(
             "UME-REACT005",
-            self.rules("function useTheme() {\n  return useContext(ThemeContext);\n}\n", "src/A.tsx", extras=react_pkg),
+            self.rules("function useTheme(): { mode: string } {\n  return useContext(ThemeContext);\n}\n", "src/A.tsx", extras=react_pkg),
         )
+
+        self.assertIn("UME-PY009", self.rules("from datetime import datetime\n\nx = datetime.now(None)\n"))
+        self.assertIn("UME-PY009", self.rules("from datetime import datetime\n\nx = datetime.now(tz=None)\n"))
+        self.assertIn("UME-PY009", self.rules("from datetime import datetime as dt\n\nx = dt.now()\n"))
+        self.assertNotIn("UME-PY009", self.rules("from datetime import datetime as dt, timezone\n\nx = dt.now(timezone.utc)\n"))
+        self.assertIn("UME-SEC005", self.rules("from os import system\n\nsystem('ls')\n"))
+        self.assertIn("UME-SEC005", self.rules("from subprocess import run\n\nrun('ls', shell=True)\n"))
+        self.assertNotIn("UME-SEC005", self.rules("from subprocess import run\n\nrun(['ls'])\n"))
+        self.assertIn("UME-SEC006", self.rules("from hashlib import md5 as digest\n\ndigest(b'x')\n"))
+        self.assertNotIn("UME-SEC006", self.rules("from hashlib import md5 as digest\n\ndigest(b'x', usedforsecurity=False)\n"))
 
         rules_out = subprocess.run(
             [sys.executable, str(K_CHECKER), "--list-rules"],
@@ -683,6 +709,7 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
             text=True,
             check=True,
         ).stdout
+        self.assertTrue(rules_out.startswith("| Rule | Enforced Check |\n| --- | --- |\n"))
         self.assertIn("UME-CMT001", rules_out)
         self.assertIn("UME-REACT005", rules_out)
         allow_out = subprocess.run(
