@@ -570,6 +570,17 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
         self.assertIn("UME-PY008", self.rules("def should_retry() -> bool:\n    return True\n"))
         self.assertNotIn("UME-PY008", self.rules("def is_retryable() -> bool:\n    return True\n"))
 
+        self.assertIn("UME-PY009", self.rules("from datetime import datetime\n\nnow = datetime.now()\n"))
+        self.assertIn("UME-PY009", self.rules("from datetime import datetime\n\nnow = datetime.utcnow()\n"))
+        self.assertNotIn("UME-PY009", self.rules("from datetime import datetime, timezone\n\nnow = datetime.now(timezone.utc)\n"))
+
+        self.assertIn("UME-SEC005", self.rules("import subprocess\n\nsubprocess.run(cmd, shell=True)\n"))
+        self.assertIn("UME-SEC005", self.rules("import os\n\nos.system(cmd)\n"))
+        self.assertNotIn("UME-SEC005", self.rules("import subprocess\n\nsubprocess.run(['echo', 'ok'])\n"))
+
+        self.assertIn("UME-SEC006", self.rules("import hashlib\n\ndigest = hashlib.md5(data)\n"))
+        self.assertNotIn("UME-SEC006", self.rules("import hashlib\n\ndigest = hashlib.md5(data, usedforsecurity=False)\n"))
+
         self.assertIn("UME-NET001", self.rules("import requests\n\nrequests.get('https://example.com')\n"))
         self.assertNotIn("UME-NET001", self.rules("import requests\n\nrequests.get('https://example.com', timeout=5)\n"))
 
@@ -649,6 +660,38 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
             "UME-REACT003",
             self.rules("const el = <div>{text}</div>;\n", "src/A.tsx", extras=react_pkg),
         )
+        self.assertIn(
+            "UME-REACT004",
+            self.rules("const list = items.map((x, index) => <li key={index}>{x}</li>);\n", "src/A.tsx", extras=react_pkg),
+        )
+        self.assertNotIn(
+            "UME-REACT004",
+            self.rules("const list = items.map((x) => <li key={x.id}>{x.name}</li>);\n", "src/A.tsx", extras=react_pkg),
+        )
+        self.assertIn(
+            "UME-REACT005",
+            self.rules("function Card() {\n  const v = useContext(ThemeContext);\n  return <div>{v}</div>;\n}\n", "src/A.tsx", extras=react_pkg),
+        )
+        self.assertNotIn(
+            "UME-REACT005",
+            self.rules("function useTheme() {\n  return useContext(ThemeContext);\n}\n", "src/A.tsx", extras=react_pkg),
+        )
+
+        rules_out = subprocess.run(
+            [sys.executable, str(K_CHECKER), "--list-rules"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertIn("UME-CMT001", rules_out)
+        self.assertIn("UME-REACT005", rules_out)
+        allow_out = subprocess.run(
+            [sys.executable, str(K_CHECKER), "--list-allowances"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertIn("Text scale", allow_out)
 
     def test_mechanical_hook_blocks_staged_violation(self):
         hook_script = K_CHECKER.with_name("mechanical_hook.py")

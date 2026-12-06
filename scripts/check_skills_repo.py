@@ -18,6 +18,8 @@ K_HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 K_README_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|")
 K_RULE_ID = re.compile(r"\bUME-[A-Z]+\d{3}\b")
 K_DISALLOWED_SKILL_SUBDIRS = {"test", "tests", "__pycache__"}
+K_MAX_SKILL_BYTES = 8500
+K_MAX_REF_BYTES = 8500
 
 
 def main() -> int:
@@ -65,7 +67,9 @@ def check_repo(root: Path) -> list[str]:
 
     _check_tracked_skill_artifacts(root, errors)
     _check_markdown_links(root, errors)
+    _check_prose_budgets(root, errors)
     _check_mechanical_rule_parity(root, errors)
+    _check_self_mechanical(root, errors)
     return errors
 
 
@@ -192,21 +196,47 @@ def _check_markdown_links(root: Path, errors: list[str]) -> None:
                 errors.append(f"broken anchor in {rel}: ({target})")
 
 
+def _check_prose_budgets(root: Path, errors: list[str]) -> None:
+    for rel in _tracked_files(root):
+        if not rel.startswith("skills/") or not rel.endswith(".md"):
+            continue
+        path = root / rel
+        if not path.is_file():
+            continue
+        size = path.stat().st_size
+        limit = K_MAX_SKILL_BYTES if path.name == "SKILL.md" else K_MAX_REF_BYTES
+        if size > limit:
+            errors.append(f"{rel} exceeds prose budget ({size}B > {limit}B)")
+
+
+def _check_self_mechanical(root: Path, errors: list[str]) -> None:
+    checker = root / "skills" / "ume-conventions" / "scripts" / "mechanical_check.py"
+    result = subprocess.run(
+        [sys.executable, str(checker), "--root", str(root)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        errors.append(f"mechanical_check.py --root . failed:\n{result.stdout.strip()}")
+
+
 def _check_mechanical_rule_parity(root: Path, errors: list[str]) -> None:
     scripts_dir = root / "skills" / "ume-conventions" / "scripts"
     emitted: set[str] = set()
-    for name in ("mechanical_check.py", "design_tokens.py"):
-        emitted.update(K_RULE_ID.findall((scripts_dir / name).read_text(encoding="utf-8")))
+    checker_text = (scripts_dir / "mechanical_check.py").read_text(encoding="utf-8")
+    tokens_text = (scripts_dir / "design_tokens.py").read_text(encoding="utf-8")
+    catalog_match = re.search(r"K_RULE_CATALOG[^=]*=\s*\{(.*?)\n\}", checker_text, re.S)
+    catalog_block = catalog_match.group(1) if catalog_match else ""
+    catalog_ids = set(K_RULE_ID.findall(catalog_block))
+    non_catalog = checker_text.replace(catalog_block, "")
+    emitted.update(K_RULE_ID.findall(non_catalog))
+    emitted.update(K_RULE_ID.findall(tokens_text))
 
-    doc_text = (
-        root / "skills" / "ume-conventions" / "references" / "mechanical.md"
-    ).read_text(encoding="utf-8")
-    documented = set(K_RULE_ID.findall(doc_text))
-
-    for missing_doc in sorted(emitted - documented):
-        errors.append(f"mechanical rule {missing_doc} is emitted in scripts but missing from mechanical.md")
-    for extra_doc in sorted(documented - emitted):
-        errors.append(f"mechanical rule {extra_doc} is in mechanical.md but never emitted in scripts")
+    for missing_cat in sorted(emitted - catalog_ids):
+        errors.append(f"mechanical rule {missing_cat} is emitted in scripts but missing from K_RULE_CATALOG")
+    for extra_cat in sorted(catalog_ids - emitted):
+        errors.append(f"mechanical rule {extra_cat} is in K_RULE_CATALOG but never emitted in scripts")
 
     test_text = ""
     for test_path in (

@@ -20,7 +20,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-from design_tokens import check_design_tokens, discover_tokens, is_generated_source
+from design_tokens import (
+    check_design_tokens,
+    describe_allowances,
+    discover_tokens,
+    is_generated_source,
+)
 from token_source import (
     collect_css_comments,
     collect_javascript_comments,
@@ -139,6 +144,68 @@ K_MIGRATION_DESTRUCTIVE_CALLS = {
     "DeleteModel",
     "RemoveField",
 }
+K_SUBPROCESS_CALLS = {
+    "subprocess.run",
+    "subprocess.Popen",
+    "subprocess.call",
+    "subprocess.check_call",
+    "subprocess.check_output",
+}
+K_SHELL_CALLS = {"os.system", "os.popen"}
+K_WEAK_HASH_CALLS = {"hashlib.md5", "hashlib.sha1", "md5", "sha1"}
+K_RULE_CATALOG: dict[str, str] = {
+    "UME-CMT001": "Code comments in Python, JS/TS, or CSS source (exempt: shebangs, encoding cookies, rule-coded tool directives).",
+    "UME-SUP001": "Bare tool suppression (# noqa, # type: ignore, // eslint-disable, // @ts-ignore, bare ume-ignore) without an explicit rule code.",
+    "UME-DBG001": "Debug statements (breakpoint(), pdb.set_trace(), debugger, console.log()) left in non-test source.",
+    "UME-PY001": "Mutable Python default values ([], {}, set(), comprehensions, list()/dict()/set()).",
+    "UME-PY002": "Cross-module import, export, or access of a single-leading-underscore Python name.",
+    "UME-PY003": "Public Python module functions or class methods placed after private helpers.",
+    "UME-PY004": "Python identifier shape: snake_case functions (unittest lifecycle exempt) and PascalCase classes (_PascalCase allowed for file-local classes).",
+    "UME-PY005": "Blocking calls directly inside async def (nested sync helpers exempt).",
+    "UME-PY006": "Direct module-level Python constants in production code and tests/integration must start with K_.",
+    "UME-PY007": "Bare except: or silent except Exception: pass / ....",
+    "UME-PY008": "Python boolean callable (-> bool) prefixed with should_, can_, supports_, or needs_ instead of is_/has_.",
+    "UME-PY009": "Naive Python datetime.now() without tz= or deprecated datetime.utcnow(); use timezone-aware UTC.",
+    "UME-SA001": "Legacy SQLAlchemy .query() usage.",
+    "UME-SA002": "Legacy SQLAlchemy Column or declarative_base() outside migrations.",
+    "UME-SA003": "SQLAlchemy relationship() missing explicit lazy= outside migrations.",
+    "UME-FAPI001": "Database mutation/transaction calls directly inside a FastAPI route function.",
+    "UME-FAPI002": "clients/<vendor>/ folder missing api.py, manager.py, or config.py.",
+    "UME-FAPI003": "HTTP/SDK transport imports inside clients/<vendor>/manager.py.",
+    "UME-FAPI004": "Local DB transaction calls inside clients/<vendor>/manager.py.",
+    "UME-DJ001": "Direct Django settings-module imports (use django.conf.settings).",
+    "UME-DJ002": "Django mark_safe, .raw(), .extra(), or interpolated .execute() SQL.",
+    "UME-MIG001": "Destructive or locking migration operations (drop_table, drop_column, DeleteModel, RemoveField, alter_column nullable=False without server_default).",
+    "UME-NET001": "Direct external HTTP calls or clients without an explicit timeout=.",
+    "UME-SEC001": "Direct eval, exec, unsafe pickle/dill loading, or unsafe yaml.load.",
+    "UME-SEC002": "Hard-coded literal credentials assigned to Python credential-like names.",
+    "UME-SEC003": "Hard-coded literal credentials in JS/TS source.",
+    "UME-SEC004": "Known secret token or private-key prefixes in source.",
+    "UME-SEC005": "Shell injection sinks: subprocess.*(..., shell=True), os.system(), os.popen().",
+    "UME-SEC006": "Weak hash (hashlib.md5 / hashlib.sha1) without usedforsecurity=False.",
+    "UME-TS001": "Explicit TypeScript any.",
+    "UME-TS002": "TypeScript non-null assertions (!).",
+    "UME-TS003": "JS/TS function names containing underscores.",
+    "UME-TS004": "JS/TS class, interface, or type names not in PascalCase.",
+    "UME-TS005": "Double type assertion (as unknown as).",
+    "UME-REACT001": "Hook call passed directly as another function's argument.",
+    "UME-REACT002": "createContext with a usable non-nullish default outside tests/stories.",
+    "UME-REACT003": "dangerouslySetInnerHTML or eslint-disable of react-hooks/exhaustive-deps.",
+    "UME-REACT004": "Array-index React key (key={index}/key={idx}/key={i}) inside .map().",
+    "UME-REACT005": "Direct useContext(...) call outside a use* hook definition.",
+    "UME-DS001": "!-forced Tailwind utility inside a className.",
+    "UME-DS002": "eslint-disable of no-restricted-syntax or no-restricted-imports.",
+    "UME-DS003": "Cast (as any/never/unknown) inside a JSX className or style prop.",
+    "UME-DS004": "toHaveClass, className, or classList assertion in a test/spec/story outside packages/ui/.",
+    "UME-DS005": "Raw literal in a Tailwind arbitrary value/property or @apply.",
+    "UME-DS006": "Arbitrary var(--token) class with an equivalent named utility, role mismatch, or undefined token.",
+    "UME-DS007": "Raw colour or non-scale length in CSS outside token definitions.",
+    "UME-DS008": "Palette variable or utility read outside the theme layer.",
+    "UME-TEST001": "Non-zero real sleeps in tests.",
+    "UME-TEST002": "Wall-clock measurements in tests.",
+    "UME-TEST003": "EXPLAIN plans or SQLAlchemy cursor-capture listeners in Python tests.",
+    "UME-TOOL001": "Unparseable Python syntax.",
+}
 
 
 @dataclass(frozen=True)
@@ -184,6 +251,13 @@ class Checker:
 
 def main() -> int:
     args = _parse_args()
+    if args.list_rules:
+        for rule_id, summary in K_RULE_CATALOG.items():
+            print(f"| `{rule_id}` | {summary} |")
+        return 0
+    if args.list_allowances:
+        print(describe_allowances())
+        return 0
     root = Path(args.root).resolve()
     changed_lines: dict[str, set[int]] | None = None
     if args.diff_stdin:
@@ -888,6 +962,47 @@ def _check_python(
                 f"unsafe evaluation or deserialization call `{qualified}`",
                 lines,
             )
+        if qualified in K_SHELL_CALLS or (
+            qualified in K_SUBPROCESS_CALLS
+            and any(
+                kw.arg == "shell"
+                and isinstance(kw.value, ast.Constant)
+                and kw.value.value is True
+                for kw in node.keywords
+            )
+        ):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-SEC005",
+                f"shell execution sink `{qualified}` enables command injection; pass an argv list without `shell=True`",
+                lines,
+            )
+        if qualified in K_WEAK_HASH_CALLS and not any(
+            kw.arg == "usedforsecurity"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is False
+            for kw in node.keywords
+        ):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-SEC006",
+                f"weak hash `{qualified}` without `usedforsecurity=False`; use SHA-256 or mark non-security checksum",
+                lines,
+            )
+        if qualified in {"datetime.utcnow", "datetime.datetime.utcnow"} or (
+            qualified in {"datetime.now", "datetime.datetime.now"}
+            and not node.args
+            and not _has_keyword(node, "tz")
+        ):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-PY009",
+                f"naive timestamp `{qualified}()`; pass `timezone.utc` for timezone-aware UTC instants",
+                lines,
+            )
         if not test_path and qualified in K_PYTHON_DEBUG_CALLS:
             checker.emit(
                 path,
@@ -1226,6 +1341,32 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
+        if react_evidence and re.search(r"\bkey\s*=\s*\{\s*(?:index|idx|i)\s*\}", code):
+            checker.emit(
+                path,
+                number,
+                "UME-REACT004",
+                "array-index React key breaks reconciliation on reorder/insert/delete; use a stable unique ID",
+                original_lines,
+            )
+
+        if (
+            react_evidence
+            and not test_source
+            and re.search(r"\buseContext\s*\(", code)
+            and not re.search(
+                r"\b(?:function\s+use[A-Z][\w$]*|(?:const|let)\s+use[A-Z][\w$]*\s*=)",
+                "\n".join(code_lines[max(0, number - 8) : number]),
+            )
+        ):
+            checker.emit(
+                path,
+                number,
+                "UME-REACT005",
+                "raw `useContext(...)` outside an encapsulating `use*` hook; consume context through its reading hook",
+                original_lines,
+            )
+
         if not test_source and not is_cli_script and re.search(r"\b(?:debugger\b|console\.log\s*\()", code):
             checker.emit(
                 path,
@@ -1495,6 +1636,16 @@ def _parse_args() -> argparse.Namespace:
         help="read a unified diff from stdin and inspect changed lines only",
     )
     parser.add_argument("--format", choices={"text", "json"}, default="text")
+    parser.add_argument(
+        "--list-rules",
+        action="store_true",
+        help="print the authoritative rule catalog as a Markdown table and exit",
+    )
+    parser.add_argument(
+        "--list-allowances",
+        action="store_true",
+        help="print design-token scales and allowances from design_tokens.py and exit",
+    )
     return parser.parse_args()
 
 

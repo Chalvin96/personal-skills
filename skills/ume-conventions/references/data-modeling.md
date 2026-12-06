@@ -57,10 +57,12 @@ each be the place a mistake lands.
 
 ## Service inputs
 
-- When an operation needs compound input, pass a named typed object (a Pydantic
+- For new operations, and existing ones the task asks to change, when an operation needs compound input, pass a named typed object (a Pydantic
   model or a dataclass) with one field per input. Routers, adapters, and job
   runners construct it from their own payload; the operation reads its
   declared fields and never a transport dictionary or raw request body.
+  Do not change the signature of an existing public operation the task did not
+  ask to change.
 - A wrapper that accepts an arbitrary payload is not a contract; the fields
   are the contract, and each one should be visible in the signature.
 - Partial updates are explicit. An update operation states which fields it

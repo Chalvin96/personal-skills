@@ -12,16 +12,11 @@ Load this extension with `typescript.md` when the project uses React.
 
 ## Components and state
 
-- Use function components for new code unless the repository has a deliberate class boundary.
-- Keep one responsibility per component. Separate data loading, state coordination, and presentation when the combined component becomes difficult to trace.
-- Put state at the narrowest owner that needs it: server state in the query library, URL state in router search parameters, and interaction state local. Do not add global state without a real shared consumer.
-- Use stable, genuinely unique keys for lists. Do not use array indexes when items can reorder, insert, or delete.
-- Keep public components and hooks before module-private helpers where practical.
-
-When repository evidence shows a Vite/TanStack-style frontend, keep the feature
-flow legible: a plain API wrapper owns transport, a query or mutation hook owns
-server-state behavior, and a page or component owns rendering. Keep file-based
-routes thin and do not edit generated route trees directly.
+- Use function components; keep one responsibility per component (separate data loading, state coordination, and presentation when tangled).
+- Put state at the narrowest owner: server state in the query library, URL state in router search params, interaction state local (no global state without a real shared consumer).
+- Use stable, unique keys for lists (`UME-REACT004` catches array-index keys).
+- Keep public components/hooks before module-private helpers.
+- In Vite/TanStack frontends: API wrapper owns transport, query/mutation hook owns server state, page/component owns rendering; keep file-based routes thin and never edit generated route trees.
 
 ## Design tokens
 
@@ -85,13 +80,7 @@ When a context is justified:
   A new value re-renders every consumer, and `React.memo` does not stop a
   context-driven re-render. Split stable actions from fast-changing state when
   consumers only need one of them.
-- Encapsulate the context object. Callers and tests use the provider and the
-  reading hook, not `useContext(FooContext)`. The raw context is imported only
-  by its provider, its hook, and the exception below.
-- A custom hook cannot be called after an early return or inside a condition.
-  When a read must happen there, move it into a child component; if that is
-  worse, read `use(FooContext)` at that site and check for `null`. That is the
-  one allowed direct read.
+- Encapsulate the context object (`UME-REACT005` flags raw `useContext` outside `use*` hooks). When reading after an early return/condition, prefer a child component or `use(FooContext)` with a `null` check.
 - For state that changes often and is read in many places, put a stable store
   instance in context and let consumers subscribe to slices through selectors,
   instead of putting the changing values in context. Context has no selectors.

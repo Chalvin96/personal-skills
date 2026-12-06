@@ -233,6 +233,25 @@ def check_design_tokens(
         yield from _check_class_content(value, offset, text, catalog)
 
 
+def describe_allowances() -> str:
+    text_px = ", ".join(str(size) for size in K_TEXT_SCALE.values())
+    radius_px = ", ".join(str(size) for size in K_RADIUS_SCALE.values())
+    border_px = ", ".join(str(size) for size in K_BORDER_SCALE)
+    excluded = ", ".join(sorted(K_FIXTURE_PARTS))
+    return "\n".join(
+        (
+            "Design-token mechanical allowances (generated from design_tokens.py):",
+            f"- Text scale (px): {text_px}",
+            f"- Radius scale (px): {radius_px}",
+            f"- Border/outline scale (px): {border_px}",
+            "- Spacing: half spacing steps (default 2px / 0.125rem, or discovered --spacing) plus 0 and signed 1px hairlines.",
+            "- Layout units allowed on layout properties/utilities: %, fr, ch, em, viewport units (vh/vw/vi/vb/vmin/vmax and d/s/l variants).",
+            "- Runtime custom properties exempt from UME-DS006: --radix-*, --tw-*.",
+            f"- Excluded directories/files: {excluded}, *.test.*/*.spec.*, Storybook host CSS, generated headers.",
+        )
+    )
+
+
 def _is_fixture_path(path: str) -> bool:
     parts = set(Path(path).parts)
     return (
