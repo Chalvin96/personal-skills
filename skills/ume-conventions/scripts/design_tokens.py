@@ -131,6 +131,9 @@ K_RADIUS_SCALE = {
     "3xl": 24,
     "4xl": 32,
 }
+K_ROOT_FONT_PX = 16
+K_DEFAULT_SPACING_PX = 4
+K_RUNTIME_VARIABLE_PREFIXES = ("--radix-", "--tw-")
 K_BORDER_SCALE = (0, 1, 2, 3, 4, 8)
 K_PALETTE_FALLBACK = re.compile(
     r"--(?:primary|secondary|accent|warning|destructive|black|white)-\d+$"
@@ -231,6 +234,30 @@ def check_design_tokens(
         return
     for offset, value in collect_javascript_strings(text):
         yield from _check_class_content(value, offset, text, catalog)
+
+
+def describe_allowances() -> str:
+    text_px = ", ".join(str(size) for size in K_TEXT_SCALE.values())
+    radius_px = ", ".join(str(size) for size in K_RADIUS_SCALE.values())
+    border_px = ", ".join(str(size) for size in K_BORDER_SCALE)
+    excluded = ", ".join(sorted(K_FIXTURE_PARTS))
+    runtime_prefixes = ", ".join(f"{prefix}*" for prefix in K_RUNTIME_VARIABLE_PREFIXES)
+    half_step_px = K_DEFAULT_SPACING_PX // 2
+    half_step_rem = half_step_px / K_ROOT_FONT_PX
+    return "\n".join(
+        (
+            "Design-token mechanical allowances (from design_tokens.py constants):",
+            f"- Root font size assumption: {K_ROOT_FONT_PX}px (1rem = {K_ROOT_FONT_PX}px).",
+            f"- Text scale (px): {text_px}",
+            f"- Radius scale (px): {radius_px}",
+            f"- Border/outline scale (px): {border_px}",
+            f"- Spacing: half spacing steps (default {half_step_px}px / {half_step_rem:g}rem from --spacing={K_DEFAULT_SPACING_PX}px, or discovered --spacing) plus 0 and signed 1px hairlines.",
+            "- Layout units allowed on layout properties/utilities: %, fr, ch, em, viewport units (vh/vw/vi/vb/vmin/vmax and d/s/l variants); standalone raw px values still fire.",
+            "- UME-DS005 structural allowances: gradient stop positions, token-based calc()/env(), CSS selectors, and SVG path data.",
+            f"- Runtime custom properties exempt from UME-DS006: {runtime_prefixes}.",
+            f"- Excluded directories/files: {excluded}, *.test.*/*.spec.*, Storybook host CSS, generated headers.",
+        )
+    )
 
 
 def _is_fixture_path(path: str) -> bool:
@@ -380,7 +407,7 @@ def _check_classes(
         if variable:
             token = variable.group(1)
             named = _named_utility(prefix, token, catalog)
-            if token.startswith(("--radix-", "--tw-")):
+            if token.startswith(K_RUNTIME_VARIABLE_PREFIXES):
                 message = None
             elif token not in catalog.definitions:
                 message = f"`{candidate}` reads `{token}`, which is not defined in repository CSS"
@@ -548,7 +575,7 @@ def _pixels(value: str) -> float | None:
     match = K_LENGTH.fullmatch(value.strip())
     if not match or match.group(2).lower() not in {"px", "rem"}:
         return None
-    return float(match.group(1)) * (16 if match.group(2).lower() == "rem" else 1)
+    return float(match.group(1)) * (K_ROOT_FONT_PX if match.group(2).lower() == "rem" else 1)
 
 
 def _resolve(
@@ -618,7 +645,7 @@ def _nearest_utility(prefix: str, value: str, catalog: TokenCatalog) -> str | No
             )
         if prefix in K_SPACING_UTILITIES:
             magnitude = abs(size)
-            spacing = _pixels(_resolve("--spacing", catalog)) or 4
+            spacing = _pixels(_resolve("--spacing", catalog)) or K_DEFAULT_SPACING_PX
             step = int(magnitude / (spacing / 2) + 0.499999) / 2
             label = str(int(step)) if step.is_integer() else str(step)
             sign = "-" if size < 0 else ""
@@ -698,7 +725,7 @@ def _is_scale_length(property_name: str, value: str, catalog: TokenCatalog) -> b
                 if token_size is not None:
                     scale.add(abs(token_size))
         return size in scale
-    spacing = _pixels(_resolve("--spacing", catalog)) or 4
+    spacing = _pixels(_resolve("--spacing", catalog)) or K_DEFAULT_SPACING_PX
     return abs(size / (spacing / 2) - round(size / (spacing / 2))) < 1e-7
 
 

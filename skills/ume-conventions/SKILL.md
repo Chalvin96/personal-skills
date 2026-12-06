@@ -24,7 +24,7 @@ By changed file type (matching package/repository evidence — never by filename
 
 - **Python:** [python](references/python.md), plus [FastAPI](references/fastapi.md) and/or [Django](references/django.md) where package evidence matches.
 - **JavaScript / TypeScript:** [TypeScript](references/typescript.md), plus [React](references/react.md) where package/import evidence matches.
-- **CSS:** [React design tokens](references/react.md#design-tokens) and [design-token allowances](references/design-token-allowances.md).
+- **CSS:** [React design tokens](references/react.md#design-tokens) and `mechanical_check.py --list-allowances`.
 - **Other file types:** apply the always-read set and state that the type-specific lane is not covered.
 
 ## Shared concerns

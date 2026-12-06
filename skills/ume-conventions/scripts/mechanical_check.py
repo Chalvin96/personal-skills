@@ -20,7 +20,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-from design_tokens import check_design_tokens, discover_tokens, is_generated_source
+from design_tokens import (
+    check_design_tokens,
+    describe_allowances,
+    discover_tokens,
+    is_generated_source,
+)
 from token_source import (
     collect_css_comments,
     collect_javascript_comments,
@@ -139,6 +144,82 @@ K_MIGRATION_DESTRUCTIVE_CALLS = {
     "DeleteModel",
     "RemoveField",
 }
+K_JS_MAP_CALL = re.compile(r"\.map\s*\(")
+K_JS_HOOK_DECL = re.compile(
+    r"\b(?:function\s+use[A-Z][\w$]*|(?:const|let|var)\s+use[A-Z][\w$]*\s*=)"
+)
+K_JS_NON_HOOK_DECL = re.compile(
+    r"^\s*(?:export\s+(?:default\s+)?)?(?:(?:async\s+)?function|class|const|let|var|if|for|while|switch|try|return|type|interface)\b"
+)
+K_SUBPROCESS_CALLS = {
+    "subprocess.run",
+    "subprocess.Popen",
+    "subprocess.call",
+    "subprocess.check_call",
+    "subprocess.check_output",
+}
+K_SHELL_CALLS = {
+    "os.system",
+    "os.popen",
+    "subprocess.getoutput",
+    "subprocess.getstatusoutput",
+    "asyncio.create_subprocess_shell",
+}
+K_WEAK_HASH_CALLS = {"hashlib.md5", "hashlib.sha1", "md5", "sha1"}
+K_WEAK_HASH_NAMES = {"md5", "sha1", "sha-1"}
+K_RULE_CATALOG: dict[str, str] = {
+    "UME-CMT001": "Code comments in Python, JS/TS, or CSS source (exempt: shebangs, encoding cookies, rule-coded tool directives).",
+    "UME-SUP001": "Bare tool suppression (# noqa, # type: ignore, // eslint-disable, // @ts-ignore, bare ume-ignore) without an explicit rule code.",
+    "UME-DBG001": "Debug statements (breakpoint(), pdb.set_trace(), debugger, console.log()) left in non-test source.",
+    "UME-PY001": "Mutable Python default values ([], {}, set(), comprehensions, list()/dict()/set()).",
+    "UME-PY002": "Cross-module import, export, or access of a single-leading-underscore Python name.",
+    "UME-PY003": "Public Python module functions or class methods placed after private helpers.",
+    "UME-PY004": "Python identifier shape: snake_case functions (unittest lifecycle exempt) and PascalCase classes (_PascalCase allowed for file-local classes).",
+    "UME-PY005": "Blocking calls directly inside async def (nested sync helpers exempt).",
+    "UME-PY006": "Direct module-level Python constants in production code and tests/integration must start with K_.",
+    "UME-PY007": "Bare except: or silent except Exception: pass / ....",
+    "UME-PY008": "Python boolean callable (-> bool) prefixed with should_, can_, supports_, or needs_ instead of is_/has_.",
+    "UME-PY009": "Naive Python datetime.now() without tz= or deprecated datetime.utcnow(); use timezone-aware UTC.",
+    "UME-SA001": "Legacy SQLAlchemy .query() usage.",
+    "UME-SA002": "Legacy SQLAlchemy Column or declarative_base() outside migrations.",
+    "UME-SA003": "SQLAlchemy relationship() missing explicit lazy= outside migrations.",
+    "UME-FAPI001": "Database mutation/transaction calls directly inside a FastAPI route function.",
+    "UME-FAPI002": "`clients/<vendor>/` folder missing api.py, manager.py, or config.py.",
+    "UME-FAPI003": "HTTP/SDK transport imports inside `clients/<vendor>/manager.py`.",
+    "UME-FAPI004": "Local DB transaction calls inside `clients/<vendor>/manager.py`.",
+    "UME-DJ001": "Direct Django settings-module imports (use django.conf.settings).",
+    "UME-DJ002": "Django mark_safe, .raw(), .extra(), or interpolated .execute() SQL.",
+    "UME-MIG001": "Destructive or locking migration operations (drop_table, drop_column, DeleteModel, RemoveField, alter_column nullable=False without server_default).",
+    "UME-NET001": "Direct external HTTP calls or clients without an explicit timeout=.",
+    "UME-SEC001": "Direct eval, exec, unsafe pickle/dill loading, or unsafe yaml.load.",
+    "UME-SEC002": "Hard-coded literal credentials assigned to Python credential-like names.",
+    "UME-SEC003": "Hard-coded literal credentials in JS/TS source.",
+    "UME-SEC004": "Known secret token or private-key prefixes in source.",
+    "UME-SEC005": "Shell injection sinks: subprocess run/Popen/call/check_call/check_output with truthy shell=, subprocess.getoutput/getstatusoutput, os.system/popen, asyncio.create_subprocess_shell.",
+    "UME-SEC006": "Weak hash (hashlib.md5, hashlib.sha1, hashlib.new('md5'|'sha1')) without usedforsecurity=False.",
+    "UME-TS001": "Explicit TypeScript any.",
+    "UME-TS002": "TypeScript non-null assertions (!).",
+    "UME-TS003": "JS/TS function names containing underscores.",
+    "UME-TS004": "JS/TS class, interface, or type names not in PascalCase.",
+    "UME-TS005": "Double type assertion (as unknown as).",
+    "UME-REACT001": "Hook call passed directly as another function's argument.",
+    "UME-REACT002": "createContext with a usable non-nullish default outside tests/stories.",
+    "UME-REACT003": "dangerouslySetInnerHTML or eslint-disable of react-hooks/exhaustive-deps.",
+    "UME-REACT004": "Array-index React key (key={index}/key={idx}/key={i}) inside .map().",
+    "UME-REACT005": "Direct useContext(...) call outside a use* hook definition (tests/stories exempt).",
+    "UME-DS001": "!-forced Tailwind utility inside a className.",
+    "UME-DS002": "eslint-disable of no-restricted-syntax or no-restricted-imports.",
+    "UME-DS003": "Cast (as any/never/unknown) inside a JSX className or style prop.",
+    "UME-DS004": "toHaveClass, className, or classList assertion in a test/spec/story outside packages/ui/.",
+    "UME-DS005": "Raw literal in a Tailwind arbitrary value/property or @apply.",
+    "UME-DS006": "Arbitrary var(--token) class with an equivalent named utility, role mismatch, or undefined token.",
+    "UME-DS007": "Raw colour or non-scale length in CSS outside token definitions.",
+    "UME-DS008": "Palette variable or utility read outside the theme layer.",
+    "UME-TEST001": "Non-zero real sleeps in tests.",
+    "UME-TEST002": "Wall-clock measurements in tests.",
+    "UME-TEST003": "EXPLAIN plans or SQLAlchemy cursor-capture listeners in Python tests.",
+    "UME-TOOL001": "Unparseable Python syntax.",
+}
 
 
 @dataclass(frozen=True)
@@ -184,6 +265,15 @@ class Checker:
 
 def main() -> int:
     args = _parse_args()
+    if args.list_rules:
+        print("| Rule | Enforced Check |")
+        print("| --- | --- |")
+        for rule_id, summary in K_RULE_CATALOG.items():
+            print(f"| `{rule_id}` | {summary} |")
+        return 0
+    if args.list_allowances:
+        print(describe_allowances())
+        return 0
     root = Path(args.root).resolve()
     changed_lines: dict[str, set[int]] | None = None
     if args.diff_stdin:
@@ -876,16 +966,57 @@ def _check_python(
         "dill.loads",
         "yaml.unsafe_load",
     }
+    import_aliases = _collect_python_import_aliases(tree)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        qualified = _build_qualified_name(node.func)
+        raw_qualified = _build_qualified_name(node.func)
+        qualified = _resolve_qualified_name(raw_qualified, import_aliases)
         if qualified in unsafe_calls or (qualified == "yaml.load" and not _is_safe_yaml_loader(node)):
             checker.emit(
                 path,
                 node.lineno,
                 "UME-SEC001",
                 f"unsafe evaluation or deserialization call `{qualified}`",
+                lines,
+            )
+        if qualified in K_SHELL_CALLS or (
+            qualified in K_SUBPROCESS_CALLS
+            and any(
+                kw.arg == "shell"
+                and isinstance(kw.value, ast.Constant)
+                and bool(kw.value.value)
+                for kw in node.keywords
+            )
+        ):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-SEC005",
+                f"shell execution sink `{qualified}` enables command injection; pass an argv list without `shell=True`",
+                lines,
+            )
+        if _is_weak_hash_call(qualified, node) and not any(
+            kw.arg == "usedforsecurity"
+            and not (isinstance(kw.value, ast.Constant) and kw.value.value is True)
+            for kw in node.keywords
+        ):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-SEC006",
+                f"weak hash `{qualified}` without `usedforsecurity=False`; use SHA-256 or mark non-security checksum",
+                lines,
+            )
+        if qualified in {"datetime.utcnow", "datetime.datetime.utcnow"} or (
+            qualified in {"datetime.now", "datetime.datetime.now"}
+            and _is_naive_datetime_now(node)
+        ):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-PY009",
+                f"naive timestamp `{qualified}()`; pass `timezone.utc` for timezone-aware UTC instants",
                 lines,
             )
         if not test_path and qualified in K_PYTHON_DEBUG_CALLS:
@@ -918,7 +1049,11 @@ def _check_python(
 
     for function in (node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)):
         for node in _walk_function_body(function):
-            if isinstance(node, ast.Call) and _build_qualified_name(node.func) in K_BLOCKING_CALLS:
+            if (
+                isinstance(node, ast.Call)
+                and _resolve_qualified_name(_build_qualified_name(node.func), import_aliases)
+                in K_BLOCKING_CALLS
+            ):
                 checker.emit(
                     path,
                     node.lineno,
@@ -1061,9 +1196,10 @@ def _is_zero_constant(node: ast.Call) -> bool:
 def _check_python_test_patterns(
     checker: Checker, path: str, tree: ast.AST, lines: list[str]
 ) -> None:
+    import_aliases = _collect_python_import_aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            qualified = _build_qualified_name(node.func)
+            qualified = _resolve_qualified_name(_build_qualified_name(node.func), import_aliases)
             if qualified in K_SLEEP_CALLS and not _is_zero_constant(node):
                 checker.emit(
                     path,
@@ -1162,6 +1298,9 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
             original_lines,
         )
 
+    map_lines = _find_js_map_lines(code_lines) if react_evidence else set()
+    hook_lines = _find_js_hook_lines(code_lines) if react_evidence else set()
+
     for number, (line, code) in enumerate(zip(comment_free_lines, code_lines), 1):
         if re.search(r"(?::\s*any\b|\bas\s+any\b|<\s*any\s*>|\bArray\s*<\s*any\s*>)", code):
             checker.emit(
@@ -1223,6 +1362,29 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 number,
                 "UME-REACT003",
                 "`dangerouslySetInnerHTML` bypasses React XSS escaping; render structured JSX or sanitize at the boundary",
+                original_lines,
+            )
+
+        if react_evidence and number in map_lines and re.search(r"(?<![\w-])key\s*=\s*\{\s*(?:index|idx|i)\s*\}", code):
+            checker.emit(
+                path,
+                number,
+                "UME-REACT004",
+                "array-index React key breaks reconciliation on reorder/insert/delete; use a stable unique ID",
+                original_lines,
+            )
+
+        if (
+            react_evidence
+            and not test_source
+            and number not in hook_lines
+            and re.search(r"\buseContext\s*\(", code)
+        ):
+            checker.emit(
+                path,
+                number,
+                "UME-REACT005",
+                "raw `useContext(...)` outside an encapsulating `use*` hook; consume context through its reading hook",
                 original_lines,
             )
 
@@ -1483,6 +1645,116 @@ def _collect_repo_python_imports(source_paths: list[tuple[str, Path]]) -> set[st
     return modules
 
 
+def _collect_python_import_aliases(tree: ast.AST) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".", 1)[0]
+                aliases[bound] = alias.name if alias.asname else bound
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                bound = alias.asname or alias.name
+                aliases[bound] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _resolve_qualified_name(qualified: str, aliases: dict[str, str]) -> str:
+    if not qualified:
+        return ""
+    head, sep, tail = qualified.partition(".")
+    target = aliases.get(head)
+    if not target:
+        return qualified
+    return f"{target}.{tail}" if sep else target
+
+
+def _is_weak_hash_call(qualified: str, node: ast.Call) -> bool:
+    if qualified in K_WEAK_HASH_CALLS:
+        return True
+    if qualified != "hashlib.new":
+        return False
+    name_arg: ast.expr | None = node.args[0] if node.args else None
+    if name_arg is None:
+        for kw in node.keywords:
+            if kw.arg == "name":
+                name_arg = kw.value
+                break
+    return (
+        isinstance(name_arg, ast.Constant)
+        and isinstance(name_arg.value, str)
+        and name_arg.value.lower() in K_WEAK_HASH_NAMES
+    )
+
+
+def _is_naive_datetime_now(node: ast.Call) -> bool:
+    if node.args:
+        first = node.args[0]
+        return isinstance(first, ast.Constant) and first.value is None
+    for kw in node.keywords:
+        if kw.arg == "tz":
+            return isinstance(kw.value, ast.Constant) and kw.value.value is None
+    return True
+
+
+def _find_js_map_lines(code_lines: list[str]) -> set[int]:
+    map_lines: set[int] = set()
+    paren_depth = 0
+    map_depths: list[int] = []
+    for number, code in enumerate(code_lines, 1):
+        in_map = bool(map_depths)
+        open_positions = {match.end() - 1 for match in K_JS_MAP_CALL.finditer(code)}
+        for pos, ch in enumerate(code):
+            if ch == "(":
+                paren_depth += 1
+                if pos in open_positions:
+                    map_depths.append(paren_depth)
+                    in_map = True
+            elif ch == ")":
+                if map_depths and map_depths[-1] == paren_depth:
+                    map_depths.pop()
+                paren_depth = max(0, paren_depth - 1)
+        if in_map:
+            map_lines.add(number)
+    return map_lines
+
+
+def _find_js_hook_lines(code_lines: list[str]) -> set[int]:
+    hook_lines: set[int] = set()
+    brace_depth = 0
+    hook_depths: list[int] = []
+    pending_base_depth: int | None = None
+    for number, code in enumerate(code_lines, 1):
+        stripped = code.strip()
+        is_hook_decl = bool(K_JS_HOOK_DECL.search(code))
+        if pending_base_depth is not None and not is_hook_decl and K_JS_NON_HOOK_DECL.search(code):
+            pending_base_depth = None
+        base_depth = brace_depth
+        if is_hook_decl:
+            pending_base_depth = base_depth
+        in_hook = bool(hook_depths) or pending_base_depth is not None
+        for ch in code:
+            if ch == "{":
+                brace_depth += 1
+            elif ch == "}":
+                brace_depth = max(0, brace_depth - 1)
+                while hook_depths and hook_depths[-1] > brace_depth:
+                    hook_depths.pop()
+        if pending_base_depth is not None:
+            if brace_depth > pending_base_depth:
+                hook_depths.append(pending_base_depth + 1)
+                pending_base_depth = None
+            elif brace_depth == pending_base_depth and (
+                stripped.endswith(";") or stripped.endswith("}")
+            ):
+                pending_base_depth = None
+        if in_hook or bool(hook_depths):
+            hook_lines.add(number)
+    return hook_lines
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="source files or directories to inspect")
@@ -1495,6 +1767,16 @@ def _parse_args() -> argparse.Namespace:
         help="read a unified diff from stdin and inspect changed lines only",
     )
     parser.add_argument("--format", choices={"text", "json"}, default="text")
+    parser.add_argument(
+        "--list-rules",
+        action="store_true",
+        help="print the authoritative rule catalog as a Markdown table and exit",
+    )
+    parser.add_argument(
+        "--list-allowances",
+        action="store_true",
+        help="print design-token scales and allowances from design_tokens.py and exit",
+    )
     return parser.parse_args()
 
 
