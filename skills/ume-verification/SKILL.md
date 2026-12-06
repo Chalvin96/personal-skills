@@ -1,6 +1,6 @@
 ---
 name: ume-verification
-description: Ume layer over pstack's create-verification-skill and maintain-verification-skill — keeps runtime recipes and the feature map in the repo's knowledge area for every agent, with Draft/Verified status that only an actual run can change. Use when implementation needs a runtime check, a recipe or feature entry is missing or has drifted, or the user asks how to exercise a feature locally.
+description: Create and maintain runtime verification recipes and the feature map in a repository's knowledge area with Draft/Verified status that only an actual run can change (layers cleanly over pstack when installed). Use when implementation needs a runtime check, a recipe or feature entry is missing or has drifted, or the user asks how to exercise a feature locally.
 ---
 
 # Ume Verification
@@ -71,8 +71,4 @@ not a reason to sign in as an admin and step around it.
 
 ## Safety
 
-Never record secrets, credentials, or personal data; name environment keys,
-not values. Named sample records are hints to recheck, not fixtures: confirm
-they still exist and still qualify before relying on them. Keep run artifacts
-out of source control; a Verified entry points to evidence, it does not embed
-it.
+Never record secrets, credentials, or personal data (environment key names only). Named sample records are hints to recheck, not fixtures: confirm they still exist and qualify before relying on them. Keep run artifacts out of source control; a Verified entry points to evidence rather than embedding it.

@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 
 
-K_CHECKER = Path(__file__).resolve().parents[1] / "scripts" / "mechanical_check.py"
+K_CHECKER = (
+    Path(__file__).resolve().parents[1]
+    / "skills"
+    / "ume-conventions"
+    / "scripts"
+    / "mechanical_check.py"
+)
 K_TOKENS = """
 :root {
   --border-strong: var(--brand-40);

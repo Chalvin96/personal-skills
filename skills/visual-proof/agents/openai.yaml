@@ -1,4 +1,4 @@
 interface:
   display_name: "Visual Proof"
-  short_description: "Capture and review UI change triptychs"
-  default_prompt: "Create a visual proof triptych for these UI changes."
+  short_description: "Capture and diff real-app or Storybook UI changes."
+  default_prompt: "Create visual proof captures and diffs for these UI changes."

@@ -617,6 +617,32 @@ class ChangedLineHooksTest(unittest.TestCase):
                 self.assertEqual([{'line': 2}], report['findings'])
                 self.assertTrue(report['worktree_removed'])
 
+    def test_skipped_hook_without_id_does_not_crash_isolation(self) -> None:
+        result, report = self.run_hook(
+            "hook = sys.argv[2] if sys.argv[2] != '--color=never' else None\n"
+            "if hook is None:\n"
+            "    print('No Files...................(no files to check)Skipped')\n"
+            "    print('Check........................Passed')\n"
+            "    print('- hook id: check')\n"
+            "else:\n"
+            "    print('Check........................Passed')\n"
+            "    print('- hook id: check')\n"
+        )
+        self.assertEqual(0, result.returncode, report)
+        self.assertEqual('clean', report['status'])
+        self.assertEqual(['Skipped', 'Passed'], [h['result'] for h in report['hooks']])
+
+    def test_eslint_stylish_with_url_port_is_not_dropped(self) -> None:
+        result, report = self.run_hook(
+            "print('ESLint........................Failed')\n"
+            "print('- hook id: eslint')\n"
+            "print(Path('src/app.py').resolve())\n"
+            "print('  2:1  error  Avoid http://localhost:8080  no-hardcoded-url')\n"
+            "sys.exit(1)\n"
+        )
+        self.assertEqual(1, result.returncode, report)
+        self.assertEqual([2], [item['line'] for item in report['findings']])
+
 
 if __name__ == "__main__":
     unittest.main()

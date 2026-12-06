@@ -1,96 +1,115 @@
 # Personal Skills
 
-This is a personal engineering workflow that combines Matt Pocock's Wayfinder
-with OpenSpec.
+A personal engineering workflow combining Matt Pocock's Wayfinder, Grilling, and Triage with OpenSpec and mechanical Ume convention checks.
 
-- **Wayfinder** maps large, uncertain work as a small set of GitHub decision
-  tickets. It resolves the unknowns without pretending implementation is ready.
-- **OpenSpec** starts when the route is clear. It records the proposal, design,
-  behavioral requirements, tasks, implementation progress, and archive.
-- **Knowledge** receives only verified, durable current-state facts after the
-  change is implemented, excluding planning history.
+- **Wayfinder** maps large, uncertain work as local decision tickets (`plans/<effort>/` for product discovery, `openspec/changes/<change>/tickets/` for implementation planning).
+- **OpenSpec** records the proposal, behavioral specs, TRD, cycle packets, progress, and dated archive.
+- **Knowledge** receives only verified, durable current-state facts after implementation, excluding planning history.
 
-The skills favor mechanical checks wherever a convention can be made
-executable.
+Every rule that a machine can decide is enforced mechanically via `mechanical_check.py`, `changed_line_hooks.py`, `validate-wayfinder-change.py`, and `check_skills_repo.py`.
 
 ## Workflow
 
-1. **Backlog.** GitHub issues carry a category, a state, and a priority label.
-   `/triage` picks the next `ready-for-agent` issue by priority.
-2. **Readiness.** Planning gathers enough data to build, so its depth follows
-   the gaps. `triage` fills the agent-brief fields and routes on the empty
-   ones:
-   - every field filled, often a one-line feature: the brief is the spec;
-   - fields only a human can answer: `grilling` on those fields;
-   - OpenSpec-sized work (see `triage` step 4): `wayfinder` for discovery →
-     `grill-me` → OpenSpec;
-   - a bug: the verified repro, with no OpenSpec.
+1. **Backlog.** Issues in the configured tracker carry a category, state, and priority label. `/triage` picks the next `ready-for-agent` issue by priority.
+2. **Readiness.** `/triage` fills the agent-brief fields and routes on gaps:
+   - every field filled: the brief is the spec;
+   - empty fields only a human can answer: `grilling` on those fields;
+   - OpenSpec-sized work: `wayfinder` → `grill-me` → `writing-plans`;
+   - a bug: verified repro, no OpenSpec.
    UI work in a repository listed in `ume-design` is designed in Penpot.
-3. **Build loop.** `ume-implement` (or `openspec-apply-change` for an OpenSpec
-   change) runs each unit as delegate → review → verify on the real surface →
-   commit. Bugs commit a failing check before the fix. A design gap returns to
-   planning.
-4. **Ship.** `ume-pr` writes the proof, the PR closes the issue, and verified
-   facts move to knowledge with `openspec-to-knowledge`.
+3. **Build loop.** `ume-implement` (for scoped changes) or `openspec-apply-change` (for OpenSpec changes) works in a fresh branch/worktree, runs `mechanical_check.py` + `ume-review` + real-surface verification, and clears the proof gate. Bugs record failing output before the fix and passing output at final head.
+4. **Ship.** `ume-pr` writes the labeled proof and closes the issue; for OpenSpec changes, `openspec-to-knowledge` and `openspec-archive-change` fold verified facts into canonical knowledge.
 
-Install every skill globally for supported agents with `npx skills`:
+## Install
+
+Install every skill globally with `npx skills`:
 
 ```bash
 npx skills add Chalvin96/personal-skills --global --all
 ```
 
-OpenSpec is optional. If you use the OpenSpec workflow, install its CLI
-separately and initialize it inside a project:
+If you use OpenSpec and the `wayfinder-driven` schema, run `./setup.sh` from a clone of this repo to install `@fission-ai/openspec`, the `wayfinder-driven` schema (`~/.local/share/openspec/schemas/wayfinder-driven`), and `wayfinder-validate` (`~/.local/bin/wayfinder-validate`).
 
-```bash
-npm install --global @fission-ai/openspec
-openspec init
+## Enforcing mechanical checks automatically
+
+Prose instructions alone can be skipped by agents. Enforce `mechanical_check.py` deterministically using [mechanical_hook.py](skills/ume-conventions/scripts/mechanical_hook.py):
+
+**1. Git `pre-commit` hook (blocks every agent — Claude, Codex, Antigravity, human):**
+Add to a repo's `.pre-commit-config.yaml` (or wire into a global `git config --global core.hooksPath` `pre-commit` script):
+
+```yaml
+- repo: local
+  hooks:
+    - id: ume-mechanical
+      name: Ume mechanical conventions
+      entry: python3 /path/to/personal-skills/skills/ume-conventions/scripts/mechanical_hook.py --mode git-pre-commit
+      language: system
+      pass_filenames: false
+```
+
+**2. Claude Code hooks (instant feedback after every edit + commit gate):**
+Add to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/personal-skills/skills/ume-conventions/scripts/mechanical_hook.py --mode claude-post-edit"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/personal-skills/skills/ume-conventions/scripts/mechanical_hook.py --mode claude-pre-commit"
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
 ## Skills
 
 | Skill | Invocation | Dependency | Purpose |
 | --- | --- | --- | --- |
-| `wayfinder` | Automatic | `gh`, OpenSpec when available | Chart large uncertain initiatives. |
-| `grill-me`, `writing-plans` | Automatic | OpenSpec | Resolve decisions and create plans. |
-| `openspec-explore` | Automatic | OpenSpec | Investigate without implementation. |
-| `openspec-propose`, `openspec-apply-change`, `openspec-sync-specs`, `openspec-to-knowledge`, `openspec-archive-change` | Explicit command | OpenSpec | Propose, implement, distill knowledge, synchronize, or archive a change. |
-| `ume-conventions` | Automatic | None | Route implementation and review work to the canonical Python, FastAPI, Django, TypeScript, React, testing, simplicity, naming, and security references, plus shared reliability, data-modeling, and comments rules. |
-| `ume-review` | Automatic | `gh` for PR posting | Review changes and test evidence against the conventions, trace real risks, and post PR reviews after explicit authorization. For trusted targets, changed lines are also checked against the repository's own pre-commit hooks in a throwaway worktree. Running hooks executes repository code; forks and untrusted sources are skipped as `not run: untrusted source`. |
-| `ume-ui-review` | Automatic or screenshots alone | Screenshots | Judge task clarity, truthful claims, minimal content, grouping, and accessibility with explicit state coverage and evidence limits. |
-| `visual-proof` | Automatic | Node, Playwright | Compare running-app scenarios or Storybook captures at base and head, inspect pixel diffs, and pair results with UI judgment. |
-| `ume-implement` | Automatic | git | Execute scoped features, bug fixes, refactors, and performance changes on a fresh branch in their own worktree, with per-kind proof and an honest final report. |
+| `grilling` | Automatic | None | Relentless design-tree interview worked in rounds. |
+| `grill-me` | Automatic | OpenSpec, `grilling` | Resolve OpenSpec, Wayfinder, or UI decisions with Penpot or browser companion support. |
+| `writing-plans` | Automatic | OpenSpec, `wayfinder-validate` | Turn agreed intent into `wayfinder-driven` OpenSpec specs, tickets, TRD, and cycles. |
+| `wayfinder` | Explicit command | OpenSpec (`wayfinder-driven`), `wayfinder-validate` | Chart large uncertain product discovery or implementation efforts as local decision tickets. |
+| `setup-matt-pocock-skills` | Explicit command | `gh` / `glab` optional | Configure a repo's issue tracker, triage label vocabulary, and domain docs. |
+| `triage` | Explicit command | Configured tracker | Categorize, verify, route planning by readiness, write agent briefs, and pick the next issue. |
+| `openspec-apply-change` | Explicit command | OpenSpec, `wayfinder-validate` | Implement tasks or Wayfinder cycles from an OpenSpec change. |
+| `openspec-to-knowledge` | Explicit command | OpenSpec | Distill verified OpenSpec changes into canonical current-state knowledge. |
+| `openspec-archive-change` | Explicit command | OpenSpec, `wayfinder-validate` | Archive a completed OpenSpec change after knowledge distillation without syncing `openspec/specs/`. |
+| `ume-conventions` | Automatic | Python 3 | Canonical Python, FastAPI, Django, TypeScript, React, CSS, testing, simplicity (zero-comment), naming, security, reliability, and data-modeling rules plus `mechanical_check.py`. |
+| `ume-review` | Automatic | Python 3, `gh` for PR posting | Review PRs, branches, commit ranges, and working trees with mechanical checks, changed-line pre-commit hooks, and model passes; post PR reviews only after explicit authorization. |
+| `ume-ui-review` | Automatic | Screenshots | Judge task clarity, truthful claims, minimal content, grouping, and accessibility with explicit state coverage and evidence limits. |
+| `visual-proof` | Automatic | Node, Playwright | Capture and diff real-app or Storybook UI changes and serve a local review page. |
+| `ume-implement` | Automatic | git, pstack optional | Execute scoped features, bug fixes, refactors, and performance changes in a worktree with mechanical self-gates and per-kind proof. |
 | `ume-handover` | Automatic | None | Carry work to another session, place, or receiver with a durable brief and explicit evidence. |
-| `ume-pr` | Explicit command | `gh` to publish | Draft and publish PR descriptions with labeled, local-first proof; update existing PRs safely; split large changes into verifiable layers. |
-| `ume-verification` | Automatic | pstack optional | Write and maintain runtime recipes in the target repo's knowledge area, with Draft/Verified status that only an actual run changes. |
-| `ume-skill-authoring` | Explicit command | pytest | Change or add skills in this repository behind a confirmed five-line brief. |
-
-Every skill falls back to the host's native question and task mechanisms. OpenSpec
-skills require the globally installed `openspec` command.
-
-Reviews do not edit target source. PR targets post the finished review only after
-explicit authorization; working-tree reviews produce terminal output.
-
-The issue workflow skills (`setup-matt-pocock-skills`, `triage`, `to-spec`, and
-`to-tickets`) use the repository's configured GitHub, GitLab, or local Markdown
-tracker. Run `/setup-matt-pocock-skills` once per product repository.
-
-`ume-conventions` is a thin router. Its `references/` files are the canonical
-rules that future implementation and review skills can reuse directly.
+| `ume-pr` | Explicit command | `gh` to publish, pstack optional | Draft and publish PR descriptions with labeled proof; update safely; split or squash-merge on request. |
+| `ume-verification` | Automatic | pstack optional | Create and maintain runtime verification recipes in the target repo's knowledge area with Draft/Verified status. |
+| `ume-design` | Automatic | Node, Playwright, Penpot MCP | Route repository UI design work to self-hosted Penpot with keepalive preflight. |
+| `ume-skill-authoring` | Explicit command | Python 3, pytest, Node | Change or add skills in this repository behind a confirmed five-line brief and hygiene validation. |
 
 ## With pstack
 
-`ume-implement`, `ume-verification`, and `ume-pr` layer on
-[pstack](https://github.com/michael-denyer/pstack-claude) when it is installed:
-pstack's `how`, `why`, `blast-radius`, `tdd`, verification and PR-tidying skills
-do the generic work, and the ume skills add repository rules (worktrees, local
-gates, proof labels, knowledge placement). Without pstack, each ume skill falls
-back to a short inline step.
+`ume-implement`, `ume-verification`, and `ume-pr` layer on [pstack](https://github.com/michael-denyer/pstack-claude) when installed (`poteto-mode`, `how`, `why`, `blast-radius`, `tdd`, verification, and PR-tidying skills). Without pstack, each skill works standalone.
 
 ## Agents
 
-`npx skills` installs skills only; it does not install agents. To use the
-read-only source-lookup agent from a clone of this repository:
+`npx skills` installs skills only; it does not install agents. To link the read-only source-lookup agent from a clone of this repository:
 
 ```bash
 mkdir -p ~/.claude/agents ~/.codex/agents
@@ -100,8 +119,7 @@ ln -s "$PWD/agents/codex/ume-source-reader.toml" ~/.codex/agents/
 
 ## Attribution
 
-- `skills/ume-handover` draws ideas from Matt Pocock's MIT-licensed `handoff` skill in [mattpocock/skills](https://github.com/mattpocock/skills). Its wording is original.
-- `skills/wayfinder` is adapted from [Matt Pocock's Wayfinder skill](https://github.com/mattpocock/skills/tree/main/skills/engineering/wayfinder), licensed under [MIT](https://github.com/mattpocock/skills/blob/main/LICENSE).
-- `skills/openspec-*` are derived from [OpenSpec](https://github.com/Fission-AI/OpenSpec) generated workflow skills, available under [MIT](https://github.com/Fission-AI/OpenSpec/blob/main/LICENSE).
-- The UI visual-companion behavior in `skills/grill-me` is adapted from
-  [Superpowers brainstorming](https://github.com/obra/superpowers/tree/main/skills/brainstorming).
+- `skills/wayfinder`, `skills/grilling`, `skills/triage`, `skills/setup-matt-pocock-skills`, and `skills/ume-handover` draw from Matt Pocock's MIT-licensed [mattpocock/skills](https://github.com/mattpocock/skills).
+- `skills/openspec-*` are derived from [OpenSpec](https://github.com/Fission-AI/OpenSpec) workflow skills (MIT).
+- The UI visual-companion behavior in `skills/grill-me` is adapted from [Superpowers brainstorming](https://github.com/obra/superpowers/tree/main/skills/brainstorming).
+- `skills/visual-proof` includes vendored `pngjs` and draws inspiration from `dzhng/skills` (see [skills/visual-proof/NOTICE](skills/visual-proof/NOTICE)).

@@ -25,12 +25,16 @@ Apply the existing authorization dependency or document the public audience.
 Use these origins:
 
 - [security.md](../../ume-conventions/references/security.md) for security or data-exposure rules;
-- [simplicity.md](../../ume-conventions/references/simplicity.md) for a verified, concrete simplification or a comment/knowledge-placement rule;
+- [simplicity.md](../../ume-conventions/references/simplicity.md) for verified simplifications or comment/suppression/knowledge-placement rules;
 - [naming.md](../../ume-conventions/references/naming.md) for naming or glossary rules;
+- [reliability.md](../../ume-conventions/references/reliability.md) for retries, idempotency, concurrency, or interface removal;
+- [data-modeling.md](../../ume-conventions/references/data-modeling.md) for domain shape, data ownership, boundary validation, placement, or effect ownership;
+- [mechanical.md](../../ume-conventions/references/mechanical.md) for mechanical Ume convention rules;
 - [python.md](../../ume-conventions/references/python.md), [fastapi.md](../../ume-conventions/references/fastapi.md), [django.md](../../ume-conventions/references/django.md), [typescript.md](../../ume-conventions/references/typescript.md), or [react.md](../../ume-conventions/references/react.md) for language/framework rules;
 - [testing.md](../../ume-conventions/references/testing.md) for test-evidence, oracle, isolation, or boundary rules;
+- `ui-review / <rule>` for UI review pass findings;
 - state trace for a behavior finding;
-- tooling for an exact formatter, linter, test, or deterministic-check result.
+- tooling for an exact formatter, linter, test, or pre-commit hook result.
 
 Rules:
 

@@ -200,6 +200,8 @@ def discover_tokens(files: Iterable[tuple[str, Path]]) -> TokenCatalog:
             name = declaration.property
             if not name.startswith("--"):
                 continue
+            if not _is_token_definition(path, declaration):
+                continue
             definitions[name] = declaration.value.strip()
             if _is_palette_file(path):
                 palette.add(name)

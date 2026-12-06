@@ -1,0 +1,3 @@
+interface:
+  display_name: "Ume Implement"
+  short_description: "Execute scoped changes in a worktree with mechanical checks and proof."

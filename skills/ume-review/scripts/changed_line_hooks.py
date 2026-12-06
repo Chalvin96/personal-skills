@@ -21,15 +21,17 @@ from pathlib import Path
 from shutil import rmtree
 from signal import SIGINT, SIGTERM, SIG_IGN, Signals, signal as set_signal_handler
 
-COLOR_CODES = re.compile(r"\x1b\[[0-9;]*m")
-HOOK_HEADER = re.compile(r"^(?P<name>.+?)\.{2,}\s*(?P<result>Passed|Failed|Skipped)$")
-HOOK_ID = re.compile(r"^- hook id:\s*(?P<identifier>\S+)\s*$")
-FINDING = re.compile(
+K_COLOR_CODES = re.compile(r"\x1b\[[0-9;]*m")
+K_HOOK_HEADER = re.compile(
+    r"^(?P<name>.+?)\.{2,}\s*(?:\([^)]*\)\s*)?(?P<result>Passed|Failed|Skipped)$"
+)
+K_HOOK_ID = re.compile(r"^- hook id:\s*(?P<identifier>\S+)\s*$")
+K_FINDING = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+)(?::(?P<column>\d+))?(?::\s*(?P<message>.*))?$"
 )
-HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+)?)? @@", re.MULTILINE)
-STYLISH_FINDING = re.compile(r"^\s+(?P<line>\d+):\d+\s+(?:error|warning)\s+(?P<message>.+)$")
-EXCERPT_LIMIT = 160
+K_HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+)?)? @@", re.MULTILINE)
+K_STYLISH_FINDING = re.compile(r"^\s+(?P<line>\d+):\d+\s+(?:error|warning)\s+(?P<message>.+)$")
+K_EXCERPT_LIMIT = 160
 
 
 class CouldNotRun(Exception):
@@ -92,7 +94,7 @@ def changed_line_map(repo: Path, base: str, head: str) -> dict[str, set[int]]:
             path,
         )
         lines: set[int] = set()
-        for hunk in HUNK.finditer(diff):
+        for hunk in K_HUNK.finditer(diff):
             first = int(hunk.group("start"))
             span = int(hunk.group("count") or 1)
             lines.update(range(first, first + span))
@@ -151,8 +153,8 @@ def run_pre_commit(
 def parse_sections(output: str) -> list[dict]:
     sections: list[dict] = []
     current: dict | None = None
-    for raw_line in COLOR_CODES.sub("", output).splitlines():
-        header = HOOK_HEADER.match(raw_line)
+    for raw_line in K_COLOR_CODES.sub("", output).splitlines():
+        header = K_HOOK_HEADER.match(raw_line)
         if header:
             current = {
                 "name": header.group("name").strip(),
@@ -161,7 +163,7 @@ def parse_sections(output: str) -> list[dict]:
             }
             sections.append(current)
             continue
-        hook_id = HOOK_ID.match(raw_line)
+        hook_id = K_HOOK_ID.match(raw_line)
         if hook_id and current is not None:
             current["id"] = hook_id.group("identifier")
     return sections
@@ -185,22 +187,22 @@ def collect_findings(
     dropped = 0
     current: dict = {}
     stylish_path = ""
-    for raw_line in COLOR_CODES.sub("", output).splitlines():
-        header = HOOK_HEADER.match(raw_line)
+    for raw_line in K_COLOR_CODES.sub("", output).splitlines():
+        header = K_HOOK_HEADER.match(raw_line)
         if header:
             current = {"id": None, **header.groupdict()}
             stylish_path = ""
             continue
-        hook_id = HOOK_ID.match(raw_line)
+        hook_id = K_HOOK_ID.match(raw_line)
         if hook_id:
             current["id"] = hook_id.group("identifier")
             continue
-        finding = FINDING.match(re.sub(r"^\s*-->\s*", "", raw_line))
+        finding = K_STYLISH_FINDING.match(raw_line)
         if finding is not None:
-            path = diagnostic_path(finding.group("path"), worktree)
-        else:
-            finding = STYLISH_FINDING.match(raw_line)
             path = stylish_path
+        else:
+            finding = K_FINDING.match(re.sub(r"^\s*-->\s*", "", raw_line))
+            path = diagnostic_path(finding.group("path"), worktree) if finding is not None else ""
         if finding is None:
             candidate = diagnostic_path(raw_line, worktree)
             if raw_line.strip() and not raw_line[0].isspace():
@@ -218,7 +220,7 @@ def collect_findings(
 
 def excerpt(lines: list[bytes]) -> str:
     text = b"".join(lines).decode(errors="replace")
-    return text.replace("\r", " ␍ ").replace("\n", " ⏎ ").strip()[:EXCERPT_LIMIT]
+    return text.replace("\r", " ␍ ").replace("\n", " ⏎ ").strip()[:K_EXCERPT_LIMIT]
 
 
 def collect_rewrites(
@@ -275,6 +277,9 @@ def inspect_hooks(worktree: Path, changed: dict[str, set[int]], snapshots: dict)
         if identifier in seen:
             continue
         seen.add(identifier)
+        if section["result"] == "Skipped":
+            report["hooks"].append({"id": identifier, "result": "Skipped"})
+            continue
         if len(sections) > 1:
             if not section["id"]:
                 raise CouldNotRun("cannot isolate hook without a hook id")

@@ -30,18 +30,22 @@ ALLOW_INSECURE_REMOTE="false"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --project-dir)
+      [[ $# -ge 2 ]] || { echo '{"error": "Missing value for --project-dir"}' >&2; exit 2; }
       PROJECT_DIR="$2"
       shift 2
       ;;
     --host)
+      [[ $# -ge 2 ]] || { echo '{"error": "Missing value for --host"}' >&2; exit 2; }
       BIND_HOST="$2"
       shift 2
       ;;
     --url-host)
+      [[ $# -ge 2 ]] || { echo '{"error": "Missing value for --url-host"}' >&2; exit 2; }
       URL_HOST="$2"
       shift 2
       ;;
     --idle-timeout-minutes)
+      [[ $# -ge 2 ]] || { echo '{"error": "Missing value for --idle-timeout-minutes"}' >&2; exit 2; }
       IDLE_TIMEOUT_MINUTES="$2"
       shift 2
       ;;
@@ -205,7 +209,8 @@ for _ in {1..50}; do
       sleep 0.1
     done
     if [[ "$alive" != "true" ]]; then
-      echo "{\"error\": \"Server started but was killed. Retry in a persistent terminal with: $SCRIPT_DIR/start-server.sh${PROJECT_DIR:+ --project-dir $PROJECT_DIR} --host $BIND_HOST --url-host $URL_HOST --foreground\"}"
+      retry_cmd="$SCRIPT_DIR/start-server.sh${PROJECT_DIR:+ --project-dir $(printf '%q' "$PROJECT_DIR")} --host $(printf '%q' "$BIND_HOST") --url-host $(printf '%q' "$URL_HOST") --foreground"
+      node -e 'console.log(JSON.stringify({error: process.argv[1]}))' "Server started but was killed. Retry in a persistent terminal with: $retry_cmd"
       exit 1
     fi
     grep "server-started" "$LOG_FILE" | head -1

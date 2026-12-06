@@ -1,6 +1,7 @@
 ---
 name: ume-pr
 description: Draft and publish pull-request descriptions from the full commit range with labeled proof and local-first evidence; update existing PRs without clobbering human edits; split changes or squash-merge PRs on request. Use when the user asks to write, publish, update, or merge a PR.
+disable-model-invocation: true
 ---
 
 # Ume PR
@@ -39,14 +40,7 @@ Apply the [proof gate](../ume-implement/references/proof-gate.md) before publica
 
 ## Publish
 
-Follow [publishing](references/publishing.md): create new PRs as drafts; pin
-an existing PR's head, base, and body before editing and re-read before each
-mutation; never overwrite a concurrent human edit. A Proof-only update touches
-only the body. A missing or blocked proof does not hold up the requested
-draft; publish it with the gap stated honestly in Proof.
-
-The commit message convention lives in the user's rules; this skill does not
-restate it.
+Follow [publishing](references/publishing.md) for draft creation, safe updates, and Proof-only edits. The commit message convention lives in the user's rules; this skill does not restate it.
 
 ## Merge
 

@@ -9,8 +9,9 @@ Answer each question before the fix is called done.
 - **What is the actual cause?** Watch it happen — logs, a debugger, a
   probe — before believing a theory, and patch the cause rather than the
   symptom.
-- **Does the reproduction pass now?** The test from the first question
-  turns green after the fix, without weakening it.
+- **Does the reproduction pass now?** Record both the pre-fix failing test
+  output and the post-fix passing output at final head, without weakening the
+  test.
 - **Where else does this pattern live?** Search the codebase for the same
   shape of bug; fix the copies or file them.
 - **What is known to have failed before?** Only what was watched failing.

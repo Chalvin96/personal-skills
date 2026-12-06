@@ -68,9 +68,3 @@ not make it a token definition.
   source with an explicit header, and build/dependency output are excluded
   from token checks. Authored `.stories.tsx` UI remains checked. Media headers
   and keyframe selectors are not CSS declarations; their bodies are checked.
-
-## Tests
-
-Run the token regression suite with `python3 -m pytest tests` from the
-`ume-conventions` directory. Tests exercise the CLI, runtime CSS discovery,
-all four rules, suppressions, and diff filtering in temporary repositories.

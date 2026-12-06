@@ -1,6 +1,6 @@
 # PR body format
 
-Exactly these four sections, in this order, with nothing added.
+Exactly these four sections, in this order, with nothing added (except a trailing `Closes #<issue>` line when the PR closes an issue).
 
 ```markdown
 ## Problem

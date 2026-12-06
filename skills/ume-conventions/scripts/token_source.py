@@ -1,4 +1,4 @@
-"""Offset-preserving CSS declarations and JavaScript string literals."""
+"""Offset-preserving CSS declarations and JavaScript lexical helpers."""
 
 from __future__ import annotations
 
@@ -21,16 +21,25 @@ class Declaration:
 
 
 def collect_javascript_strings(text: str) -> Iterable[tuple[int, str]]:
-    index = 0
-    while index < len(text):
-        next_index = _skip_javascript_comment(text, index)
-        if next_index != index:
-            index = next_index
-        elif text[index] in "\"'`":
-            strings, index = _read_javascript_string(text, index)
-            yield from strings
-        else:
-            index += 1
+    strings, _, _ = _scan_javascript(text, mask_strings=False)
+    yield from strings
+
+
+def collect_javascript_comments(text: str) -> Iterable[tuple[int, str]]:
+    _, comments, _ = _scan_javascript(text, mask_strings=False)
+    yield from comments
+
+
+def mask_javascript(text: str, *, mask_strings: bool = False) -> str:
+    _, _, masked = _scan_javascript(text, mask_strings=mask_strings)
+    return masked
+
+
+def collect_css_comments(text: str) -> Iterable[tuple[int, str]]:
+    for match in K_CSS_STRINGS_AND_COMMENTS.finditer(text):
+        fragment = match.group()
+        if fragment.startswith("/*"):
+            yield match.start(), fragment
 
 
 def mask_css_comments(text: str) -> str:
@@ -126,58 +135,195 @@ def _mask(text: str) -> str:
     return re.sub(r"[^\n]", " ", text)
 
 
-def _skip_javascript_comment(text: str, index: int) -> int:
+K_REGEX_PREFIX_KEYWORDS = frozenset(
+    {
+        "await",
+        "case",
+        "delete",
+        "do",
+        "else",
+        "in",
+        "instanceof",
+        "new",
+        "of",
+        "return",
+        "throw",
+        "typeof",
+        "void",
+        "yield",
+    }
+)
+K_REGEX_PREFIX_PUNCT = set("=([{:;,?!&|^~+-*%<>")
+
+
+def _is_regex_position(out: list[str]) -> bool:
+    joined = "".join(out).rstrip()
+    if not joined:
+        return True
+    last = joined[-1]
+    if last in K_REGEX_PREFIX_PUNCT or last == "\n":
+        return True
+    if last == "/" and not joined.endswith("*/"):
+        return True
+    word = re.search(r"([A-Za-z_$][\w$]*)$", joined)
+    if word and word.group(1) in K_REGEX_PREFIX_KEYWORDS:
+        return True
+    return False
+
+
+def _read_javascript_regex(
+    text: str,
+    start: int,
+    out: list[str],
+    *,
+    mask_strings: bool,
+) -> int:
+    length = len(text)
+    index = start + 1
+    in_class = False
+    while index < length:
+        char = text[index]
+        if char == "\n":
+            out.append(text[start])
+            return start + 1
+        if char == "\\":
+            index += 2
+            continue
+        if char == "[" and not in_class:
+            in_class = True
+        elif char == "]" and in_class:
+            in_class = False
+        elif char == "/" and not in_class:
+            end = index + 1
+            while end < length and text[end].isalpha():
+                end += 1
+            fragment = text[start:end]
+            if mask_strings:
+                out.append("/" + _mask(fragment[1 : index - start]) + fragment[index - start :])
+            else:
+                out.append(fragment)
+            return end
+        index += 1
+    out.append(text[start])
+    return start + 1
+
+
+def _scan_javascript(
+    text: str, *, mask_strings: bool
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]], str]:
+    strings: list[tuple[int, str]] = []
+    comments: list[tuple[int, str]] = []
+    out: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        next_index = _read_javascript_comment(text, index, comments, out)
+        if next_index != index:
+            index = next_index
+        elif text[index] == "/" and _is_regex_position(out):
+            index = _read_javascript_regex(text, index, out, mask_strings=mask_strings)
+        elif text[index] in "\"'`":
+            index = _read_javascript_string(
+                text, index, strings, comments, out, mask_strings=mask_strings
+            )
+        else:
+            out.append(text[index])
+            index += 1
+    return strings, comments, "".join(out)
+
+
+def _read_javascript_comment(
+    text: str,
+    index: int,
+    comments: list[tuple[int, str]],
+    out: list[str],
+) -> int:
     if text.startswith("//", index):
         end = text.find("\n", index + 2)
-        return len(text) if end < 0 else end + 1
+        stop = len(text) if end < 0 else end
+        fragment = text[index:stop]
+        comments.append((index, fragment))
+        out.append(_mask(fragment))
+        return stop
     if text.startswith("/*", index):
         end = text.find("*/", index + 2)
-        return len(text) if end < 0 else end + 2
+        stop = len(text) if end < 0 else end + 2
+        fragment = text[index:stop]
+        comments.append((index, fragment))
+        out.append(_mask(fragment))
+        return stop
     return index
 
 
-def _read_javascript_string(text: str, start: int) -> tuple[list[tuple[int, str]], int]:
+def _read_javascript_string(
+    text: str,
+    start: int,
+    strings: list[tuple[int, str]],
+    comments: list[tuple[int, str]],
+    out: list[str],
+    *,
+    mask_strings: bool,
+) -> int:
     quote = text[start]
-    strings: list[tuple[int, str]] = []
+    out.append(quote)
     segment = index = start + 1
-    while index < len(text):
+    length = len(text)
+    while index < length:
         if text[index] == "\\":
-            index += 2
+            chunk = text[index : min(index + 2, length)]
+            out.append(_mask(chunk) if mask_strings else chunk)
+            index += len(chunk)
         elif text[index] == quote:
             strings.append((segment, text[segment:index]))
-            return strings, index + 1
+            out.append(quote)
+            return index + 1
         elif quote == "`" and text.startswith("${", index):
             strings.append((segment, text[segment:index]))
-            nested, index = _read_javascript_expression(text, index + 2)
-            strings.extend(nested)
+            out.append("${")
+            index = _read_javascript_expression(
+                text, index + 2, strings, comments, out, mask_strings=mask_strings
+            )
             segment = index
         else:
+            char = text[index]
+            out.append(" " if mask_strings and char != "\n" else char)
             index += 1
     strings.append((segment, text[segment:index]))
-    return strings, index
+    return index
 
 
 def _read_javascript_expression(
-    text: str, start: int
-) -> tuple[list[tuple[int, str]], int]:
-    strings: list[tuple[int, str]] = []
+    text: str,
+    start: int,
+    strings: list[tuple[int, str]],
+    comments: list[tuple[int, str]],
+    out: list[str],
+    *,
+    mask_strings: bool,
+) -> int:
     index = start
     depth = 1
-    while index < len(text):
-        next_index = _skip_javascript_comment(text, index)
+    length = len(text)
+    while index < length:
+        next_index = _read_javascript_comment(text, index, comments, out)
         if next_index != index:
             index = next_index
             continue
         char = text[index]
-        if char in "\"'`":
-            nested, index = _read_javascript_string(text, index)
-            strings.extend(nested)
+        if char == "/" and _is_regex_position(out):
+            index = _read_javascript_regex(text, index, out, mask_strings=mask_strings)
             continue
+        if char in "\"'`":
+            index = _read_javascript_string(
+                text, index, strings, comments, out, mask_strings=mask_strings
+            )
+            continue
+        out.append(char)
         if char == "{":
             depth += 1
         elif char == "}":
             depth -= 1
             if depth == 0:
-                return strings, index + 1
+                return index + 1
         index += 1
-    return strings, index
+    return index

@@ -13,7 +13,9 @@ These rules apply to Python regardless of web framework.
 ## Boundaries and errors
 
 - Type public function inputs and outputs when the project supports typing. Keep types honest; do not use `Any` to hide an unclear boundary.
-- Raise or translate errors at a clear boundary. Do not catch `Exception` unless the code logs enough context and has a deliberate recovery path.
+- Raise or translate errors at a clear boundary. **Mechanical (`UME-PY007`):**
+  Do not write bare `except:` or silent `except Exception: pass`. Catch specific
+  exceptions with logging and a deliberate recovery path.
 - Use context managers for files, locks, and resources that need cleanup.
 - Use timezone-aware UTC values for instants. Compute one current time per flow and reuse it when consistency matters.
 - **Mechanical (`UME-NET001`):** Give known direct external network calls an
@@ -40,15 +42,11 @@ These rules apply to Python regardless of web framework.
   `_private` helpers. Keep private helpers at the bottom unless a framework
   lifecycle requires another order.
 - **Mechanical (`UME-PY004`):** Use `snake_case` for Python function names and
-  `PascalCase` for class names.
-- Follow the callable behavior, Boolean-prefix, effect, and failure-visible
-  naming rules in [naming.md](naming.md). Keep those rules in that canonical
-  reference instead of duplicating or relaxing them here.
+  `PascalCase` for class names (`_PascalCase` allowed for file-local classes).
+- Follow the callable behavior, Boolean-prefix (`UME-PY008`), effect, and
+  failure-visible naming rules in [naming.md](naming.md).
 - Prefer small composable functions, unabbreviated names, and clear control
   flow over cleverness or needless mutation.
-- Encode stable invariants in types, enums, dataclasses, relationships, or
-  database constraints when possible. Do not use several sentinel values for
-  distinct outcomes when a typed result or exception can make them explicit.
 - Keep one responsibility per function. Extract only when the new boundary makes behavior easier to understand or test.
 - Prefer the standard library and existing project utilities before adding a dependency.
 

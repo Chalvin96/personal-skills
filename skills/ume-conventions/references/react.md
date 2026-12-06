@@ -14,7 +14,7 @@ Load this extension with `typescript.md` when the project uses React.
 
 - Use function components for new code unless the repository has a deliberate class boundary.
 - Keep one responsibility per component. Separate data loading, state coordination, and presentation when the combined component becomes difficult to trace.
-- Put state at the narrowest owner that needs it. Do not lift state or add global state without a real shared consumer.
+- Put state at the narrowest owner that needs it: server state in the query library, URL state in router search parameters, and interaction state local. Do not add global state without a real shared consumer.
 - Use stable, genuinely unique keys for lists. Do not use array indexes when items can reorder, insert, or delete.
 - Keep public components and hooks before module-private helpers where practical.
 
@@ -23,15 +23,12 @@ flow legible: a plain API wrapper owns transport, a query or mutation hook owns
 server-state behavior, and a page or component owns rendering. Keep file-based
 routes thin and do not edit generated route trees directly.
 
-Keep server state in the query library, URL state in router search parameters,
-and page-local interaction state local. Do not add global state without a real
-shared consumer.
-
 ## Design tokens
 
 Components consume semantic roles and named scale utilities. Palette steps
 belong in the theme layer, which must be replaceable without changing component
-classes. `UME-DS005` through `UME-DS008` in
+classes. `UME-DS001`–`UME-DS003` flag component API escapes (`!` overrides, policy
+lint disables, JSX `className`/`style` casts) and `UME-DS005`–`UME-DS008` in
 [mechanical.md](mechanical.md#design-tokens) check arbitrary literals, unnecessary
 or undefined token classes, CSS literals, and palette reads.
 
@@ -72,9 +69,7 @@ When a context is justified:
   context a `null` or `undefined` default and read it through a hook that
   throws when the provider is missing. A usable default turns a forgotten
   provider into silent wrong behaviour. A context with a meaningful fallback,
-  such as a default theme, may keep it; mark the line with
-  `// ume-ignore: UME-REACT002` and the reason. The checker reads one line, so
-  it misses a default on the next line and an aliased `createContext` import.
+  such as a default theme, may keep it with `// ume-ignore: UME-REACT002`.
 - Pass behaviour that varies by caller as a prop or a registry entry, so the
   rule is visible where it is decided. A nested provider of the same context
   supplies different data of the same kind: a nested theme, a second instance
@@ -110,7 +105,7 @@ When a context is justified:
 
 ## Hooks and effects
 
-- Keep hooks unconditional and preserve complete dependency arrays.
+- Keep hooks unconditional and preserve complete dependency arrays (**Mechanical (`UME-REACT003`):** flags `eslint-disable` of `react-hooks/exhaustive-deps` and `dangerouslySetInnerHTML`).
 - **Mechanical (`UME-REACT001`):** Do not pass a hook call directly as another
   function's argument. Assign it to a named value first.
 - Use `useMemo` and `useCallback` only when they protect a dependency identity, a memoized consumer, or a meaningful computation cost. Do not memoize primitive values or stable module constants.

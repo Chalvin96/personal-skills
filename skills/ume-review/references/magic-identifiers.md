@@ -31,10 +31,11 @@ contract, include it in the scan and prefer the same exported constant.
 3. Check every changed consumer, comparison, map key, payload, and contract
    fixture for reuse or an explicit reason to remain literal.
 4. Record the lane as `completed` with search evidence, `not applicable`, or
-   `skipped — reason` in the evidence ledger. Do not infer a finding from a
+   `skipped: reason` in the evidence ledger. Do not infer a finding from a
    substring match alone; preserve domain boundaries and user-facing copy.
 
-The TypeScript source rule is
-[JavaScript and TypeScript](../../ume-conventions/references/typescript.md):
-constants live at the lowest common ancestor and finite domain identifiers are
-reused across the same contract.
+The canonical rules are
+[typescript.md](../../ume-conventions/references/typescript.md) (constants at the
+lowest common ancestor) and
+[data-modeling.md#domain-shape](../../ume-conventions/references/data-modeling.md#domain-shape)
+(single authoritative representation per domain state).

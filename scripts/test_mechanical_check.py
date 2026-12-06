@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import tempfile
@@ -475,6 +476,249 @@ class TestPatternRuleTest(unittest.TestCase):
             "import time\n\ntime.sleep(1)  # ume-ignore: UME-TEST001\n",
             "tests/test_poll.py",
         )
+
+
+class ComprehensiveRuleCoverageTests(unittest.TestCase):
+    def run_checker(
+        self,
+        source: str,
+        filename: str = "app/module.py",
+        *,
+        extras: dict[str, str] | None = None,
+    ) -> list[dict]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {filename: source, **(extras or {})}
+            for relative, content in files.items():
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(K_CHECKER), "--root", str(root), "--format", "json", filename],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertIn(result.returncode, {0, 1}, result.stderr)
+            return json.loads(result.stdout)
+
+    def rules(
+        self,
+        source: str,
+        filename: str = "app/module.py",
+        *,
+        extras: dict[str, str] | None = None,
+    ) -> list[str]:
+        return [item["rule"] for item in self.run_checker(source, filename, extras=extras)]
+
+    def test_comments_prohibited_and_directives_allowed(self):
+        self.assertIn("UME-CMT001", self.rules("x = 1  # explain\n"))
+        self.assertIn("UME-CMT001", self.rules("// comment\nconst x = 1;\n", "src/a.ts"))
+        self.assertIn("UME-CMT001", self.rules("/* block */\n.a { display: block; }\n", "src/a.css"))
+        self.assertNotIn("UME-CMT001", self.rules("#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nx = 1\n"))
+        self.assertNotIn("UME-CMT001", self.rules('s = "# not a comment"\n'))
+        self.assertNotIn("UME-CMT001", self.rules('const url = "https://example.com";\n', "src/a.ts"))
+        self.assertNotIn("UME-CMT001", self.rules("const pattern = /\\/\\//;\n", "src/a.ts"))
+        self.assertIn("UME-TS001", self.rules("const pattern = /\\/\\//; const x: any = 1;\n", "src/a.ts"))
+        self.assertIn("UME-CMT001", self.rules("const ratio = a / b; // comment\n", "src/a.ts"))
+        self.assertNotIn("UME-CMT001", self.rules("x = 1  # type: ignore[assignment]\n"))
+        self.assertNotIn("UME-CMT001", self.rules("// @ts-expect-error narrow fixture\nconst x = 1;\n", "src/a.ts"))
+
+    def test_bare_suppressions_flagged_and_coded_allowed(self):
+        self.assertIn("UME-SUP001", self.rules("x = 1  # noqa\n"))
+        self.assertIn("UME-SUP001", self.rules("x = 1  # type: ignore\n"))
+        self.assertIn("UME-SUP001", self.rules("// eslint-disable\nconst x = 1;\n", "src/a.ts"))
+        self.assertIn("UME-SUP001", self.rules("// @ts-ignore\nconst x = 1;\n", "src/a.ts"))
+        self.assertNotIn("UME-SUP001", self.rules("x = 1  # noqa: E501\n"))
+        self.assertNotIn("UME-SUP001", self.rules("x = 1  # type: ignore[arg-type]\n"))
+        self.assertNotIn("UME-SUP001", self.rules("// eslint-disable-next-line no-unused-vars\nconst x = 1;\n", "src/a.ts"))
+
+    def test_debug_statements_trigger_and_near_miss(self):
+        self.assertIn("UME-DBG001", self.rules("def f():\n    breakpoint()\n"))
+        self.assertIn("UME-DBG001", self.rules("console.log('hi');\n", "src/app.ts"))
+        self.assertIn("UME-DBG001", self.rules("debugger;\n", "src/app.ts"))
+        self.assertNotIn("UME-DBG001", self.rules("def test_f():\n    breakpoint()\n", "tests/test_f.py"))
+        self.assertNotIn("UME-DBG001", self.rules("#!/usr/bin/env node\nconsole.log('cli');\n", "bin/run.js"))
+
+    def test_python_core_rules_trigger_and_near_miss(self):
+        self.assertIn("UME-PY001", self.rules("def f(items=[]):\n    return items\n"))
+        self.assertNotIn("UME-PY001", self.rules("def f(items=None):\n    return items or []\n"))
+
+        self.assertIn("UME-PY002", self.rules("from pkg._private import pub\n"))
+        self.assertIn("UME-PY003", self.rules("def _helper():\n    return 1\n\ndef public():\n    return _helper()\n"))
+        self.assertNotIn("UME-PY003", self.rules("def public():\n    return _helper()\n\ndef _helper():\n    return 1\n"))
+
+        self.assertIn("UME-PY004", self.rules("def badName():\n    return 1\n"))
+        self.assertIn("UME-PY004", self.rules("class bad_class:\n    pass\n"))
+        self.assertNotIn("UME-PY004", self.rules("class _FileLocalHelper:\n    pass\n"))
+        self.assertNotIn("UME-PY004", self.rules("class MyTest:\n    def setUp(self):\n        pass\n", "tests/test_x.py"))
+
+        self.assertIn("UME-PY005", self.rules("import time\n\nasync def run():\n    time.sleep(1)\n"))
+        self.assertNotIn(
+            "UME-PY005",
+            self.rules(
+                "import asyncio, time\n\nasync def run():\n    def _work():\n        time.sleep(1)\n    await asyncio.to_thread(_work)\n"
+            ),
+        )
+
+        self.assertNotIn("UME-PY006", self.rules('from typing import TypeVar\n\nT = TypeVar("T")\n'))
+
+        self.assertIn("UME-PY007", self.rules("try:\n    work()\nexcept:\n    log()\n"))
+        self.assertIn("UME-PY007", self.rules("try:\n    work()\nexcept Exception:\n    pass\n"))
+        self.assertNotIn("UME-PY007", self.rules("try:\n    work()\nexcept ValueError:\n    pass\n"))
+
+        self.assertIn("UME-PY008", self.rules("def should_retry() -> bool:\n    return True\n"))
+        self.assertNotIn("UME-PY008", self.rules("def is_retryable() -> bool:\n    return True\n"))
+
+        self.assertIn("UME-NET001", self.rules("import requests\n\nrequests.get('https://example.com')\n"))
+        self.assertNotIn("UME-NET001", self.rules("import requests\n\nrequests.get('https://example.com', timeout=5)\n"))
+
+        self.assertIn("UME-TOOL001", self.rules("def broken(:\n"))
+
+    def test_framework_and_migration_rules(self):
+        dj = {"manage.py": ""}
+        self.assertIn("UME-DJ001", self.rules("from myproj import settings\n", extras=dj))
+        self.assertNotIn("UME-DJ001", self.rules("from django.conf import settings\n", extras=dj))
+        self.assertIn("UME-DJ002", self.rules("from django.utils.safestring import mark_safe\n", extras=dj))
+        self.assertNotIn("UME-DJ002", self.rules("from django.utils.html import format_html\n", extras=dj))
+
+        sa = {"pyproject.toml": 'dependencies = ["sqlalchemy"]\n'}
+        self.assertIn("UME-SA002", self.rules("from sqlalchemy import Column\n\nx = Column()\n", extras=sa))
+        self.assertNotIn("UME-SA002", self.rules("from sqlalchemy.orm import mapped_column\n\nx = mapped_column()\n", extras=sa))
+        self.assertIn("UME-SA003", self.rules("from sqlalchemy.orm import relationship\n\nitems = relationship('Item')\n", extras=sa))
+        self.assertNotIn("UME-SA003", self.rules("from sqlalchemy.orm import relationship\n\nitems = relationship('Item', lazy='raise')\n", extras=sa))
+
+        fapi = {"pyproject.toml": 'dependencies = ["fastapi"]\n'}
+        self.assertIn("UME-FAPI004", self.rules("def sync(session):\n    session.commit()\n", "clients/vendor/manager.py", extras=fapi))
+        self.assertNotIn("UME-FAPI004", self.rules("def sync(logger):\n    logger.flush()\n", "clients/vendor/manager.py", extras=fapi))
+        self.assertNotIn(
+            "UME-FAPI001",
+            self.rules("@router.post('/x')\ndef create(stream):\n    stream.flush()\n", "app/routes.py", extras=fapi),
+        )
+
+        self.assertIn("UME-MIG001", self.rules("def upgrade():\n    op.drop_column('users', 'old')\n", "alembic/versions/001.py"))
+        self.assertIn(
+            "UME-MIG001",
+            self.rules("def upgrade():\n    op.alter_column('users', 'name', nullable=False)\n", "alembic/versions/002.py"),
+        )
+        self.assertNotIn(
+            "UME-MIG001",
+            self.rules(
+                "def upgrade():\n    op.alter_column('users', 'name', nullable=False, server_default='')\n",
+                "alembic/versions/003.py",
+            ),
+        )
+
+    def test_security_and_typescript_rules_and_lexer_fixes(self):
+        self.assertIn("UME-SEC002", self.rules('API_KEY = "supersecret"\n'))
+        self.assertNotIn("UME-SEC002", self.rules('API_KEY = os.environ["API_KEY"]\n'))
+        self.assertIn("UME-SEC003", self.rules('const MY_API_KEY = "abcdef123";\n', "src/config.ts"))
+        self.assertNotIn("UME-SEC003", self.rules('const MY_API_KEY = import.meta.env.VITE_KEY;\n', "src/config.ts"))
+        token_prefix = "ghp_" + "A" * 24
+        self.assertIn("UME-SEC004", self.rules(f'val = "{token_prefix}"\n'))
+        self.assertNotIn("UME-SEC004", self.rules('val = "ghp_short"\n'))
+
+        self.assertIn("UME-TS001", self.rules("const x: any = 1;\n", "src/a.ts"))
+        self.assertNotIn("UME-TS001", self.rules('const msg = "Note: any user can view";\n', "src/a.ts"))
+        self.assertIn("UME-TS001", self.rules('const glob = "src/*";\nconst x: any = 1;\n', "src/a.ts"))
+        self.assertIn("UME-TS001", self.rules('const u = "https://example.com"; const x: any = 1;\n', "src/a.ts"))
+
+        self.assertIn("UME-TS002", self.rules("const x = arr![0];\n", "src/a.ts"))
+        self.assertIn("UME-TS002", self.rules("const y = fn!();\n", "src/a.ts"))
+        self.assertNotIn("UME-TS002", self.rules('const msg = "(hello!)";\n', "src/a.ts"))
+
+        self.assertIn("UME-TS003", self.rules("const bad_fn = (x: number): number => x;\n", "src/a.ts"))
+        self.assertNotIn("UME-TS003", self.rules("const goodFn = (x: number): number => x;\n", "src/a.ts"))
+
+        self.assertIn("UME-TS004", self.rules("type bad_type = string;\n", "src/a.ts"))
+        self.assertNotIn("UME-TS004", self.rules('import type foo from "./foo";\n', "src/a.ts"))
+
+        self.assertIn("UME-TS005", self.rules("const x = raw as unknown as Target;\n", "src/a.ts"))
+        self.assertNotIn("UME-TS005", self.rules("const x: unknown = raw;\n", "src/a.ts"))
+
+        react_pkg = {"package.json": '{"dependencies": {"react": "19.0.0"}}'}
+        self.assertIn(
+            "UME-REACT003",
+            self.rules('const el = <div dangerouslySetInnerHTML={{ __html: raw }} />;\n', "src/A.tsx", extras=react_pkg),
+        )
+        self.assertIn(
+            "UME-REACT003",
+            self.rules("// eslint-disable-next-line react-hooks/exhaustive-deps\nuseEffect(() => {}, []);\n", "src/A.tsx", extras=react_pkg),
+        )
+        self.assertNotIn(
+            "UME-REACT003",
+            self.rules("const el = <div>{text}</div>;\n", "src/A.tsx", extras=react_pkg),
+        )
+
+    def test_mechanical_hook_blocks_staged_violation(self):
+        hook_script = K_CHECKER.with_name("mechanical_hook.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+            (repo / "app.py").write_text("x = 1  # forbidden comment\n", encoding="utf-8")
+            subprocess.run(["git", "add", "app.py"], cwd=repo, check=True)
+            blocked = subprocess.run(
+                [sys.executable, str(hook_script), "--mode", "git-pre-commit"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(1, blocked.returncode)
+            self.assertIn("UME-CMT001", blocked.stderr)
+
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "app.py"], cwd=repo, check=True)
+            clean = subprocess.run(
+                [sys.executable, str(hook_script), "--mode", "git-pre-commit"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, clean.returncode, clean.stderr)
+
+    def test_claude_pre_commit_handles_git_global_options_and_vendor_skip(self):
+        hook_script = K_CHECKER.with_name("mechanical_hook.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "nested"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
+            (repo / "app.py").write_text("x = 1  # forbidden\n", encoding="utf-8")
+            (repo / "vendor").mkdir()
+            (repo / "vendor" / "lib.js").write_text("// vendored comment\nvar a_b = 1;\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+
+            for command, cwd in (
+                (f"git -C {repo} commit -m msg", str(root)),
+                ("git --no-pager push origin main", str(repo)),
+            ):
+                with self.subTest(command=command):
+                    payload = json.dumps({"cwd": cwd, "tool_input": {"command": command}})
+                    blocked = subprocess.run(
+                        [sys.executable, str(hook_script), "--mode", "claude-pre-commit"],
+                        input=payload,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(2, blocked.returncode, blocked.stderr)
+                    self.assertIn("UME-CMT001", blocked.stderr)
+                    self.assertNotIn("vendor/lib.js", blocked.stderr)
+
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            full_check = subprocess.run(
+                [sys.executable, str(K_CHECKER), "--root", str(repo)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, full_check.returncode, full_check.stdout)
 
 
 if __name__ == "__main__":

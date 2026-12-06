@@ -1,95 +1,39 @@
 ---
 name: grill-me
-description: Run a grilling session for unresolved product, architecture, or UI decisions and capture them in OpenSpec or the issue's agent brief before implementation. Use when the user says "grill me", asks to pressure-test a design, or a Wayfinder ticket needs human decisions and visual companion support.
+description: Resolve open product, architecture, or UI decisions for an OpenSpec change, Wayfinder ticket, or triage agent brief using the grilling interview engine and Penpot or visual-companion support. Use for OpenSpec/Wayfinder decision sessions (for standalone general grilling, use grilling).
 ---
 
-# OpenSpec Grill
+# OpenSpec & Wayfinder Grill
 
-Resolve the open decisions before implementation. This is exploration, not
-implementation: do not edit production code or canonical current-state knowledge while facts remain provisional.
+`<skill>` below is the directory holding this file.
 
-Run the interview itself with `$grilling` — the design tree, rounds, frontier,
-and question format come from there. This skill adds the OpenSpec framing around
-it.
+Resolve open decisions before implementation. Do not edit production code or canonical current-state knowledge while facts remain provisional.
+
+Run the interview itself with `grilling` — the design tree, rounds, frontier, and question format come from there. This skill adds OpenSpec, Wayfinder, agent-brief, and UI-companion framing around it.
 
 ## Workflow
 
-1. Read the repository's canonical knowledge source and inspect code for questions that
-   can be answered from the repository. Finding facts is your job, never the
-   user's: dispatch a subagent rather than asking for anything discoverable.
-2. Decide whether the work needs OpenSpec: it does when the work is
-   **OpenSpec-sized** per the [triage routing table](../triage/SKILL.md#triage-a-specific-issue-or-pr).
-3. For OpenSpec work, locate a named active change with:
-
+1. Read canonical knowledge and inspect code first. Finding facts is your job, never the user's: dispatch a read-only lookup (`ume-source-reader` if installed) rather than asking for discoverable facts.
+2. Decide whether the work needs OpenSpec (**OpenSpec-sized** per `triage` step 4).
+3. For OpenSpec work, locate an active change with `openspec list --json` (pass `--store <id>` if in a registered store). If creating a new change, wait until the goal is clear and use the canonical schema:
    ```bash
-   openspec list --json
+   openspec new change <name> --schema wayfinder-driven
    ```
+4. Start the frontier at any empty agent-brief fields left by triage, and run rounds per `grilling`.
+5. Once settled, write only `proposal.md` (via `openspec instructions proposal --change <name> --json`) with accepted decisions — leave behavioral specs, Wayfinder `tickets/`, `trd.md`, and `tasks/` for `writing-plans`.
+6. End by naming the OpenSpec change and handing off to `writing-plans` to make it apply-ready.
 
-   If the user has not named one, derive a concise kebab-case name and create it
-   only after the change goal is clear:
-
-   ```bash
-   openspec new change <name>
-   ```
-
-4. Start the frontier at the agent-brief fields triage left empty, when it
-   left any. Ask the whole frontier in one round, per `$grilling`: number each question,
-   give a recommended answer and its trade-off, then wait. Recompute the
-   frontier from the answers and ask the next round.
-5. Once the change is understood, use OpenSpec's current instructions to write
-   the proposal and design. Capture only settled decisions; keep behavioral
-   requirements and tasks for `$writing-plans`.
-
-   ```bash
-   openspec instructions proposal --change <name> --json
-   openspec instructions design --change <name> --json
-   ```
-
-6. End by naming the OpenSpec change and recommending `$writing-plans` to make
-   it apply-ready.
-
-When the work is not OpenSpec-sized (a bug, or a feature whose agent-brief
-fields the rounds have now answered), skip steps 3, 5, and 6: update the
-issue's agent brief, move it to `ready-for-agent`, and end, pointing at
-`ume-implement` (its bug-fix playbook for a bug).
+When the work is **not** OpenSpec-sized, skip steps 3, 5, and 6: update the issue's agent brief, move it to `ready-for-agent`, and point to `ume-implement`.
 
 ## UI design
 
-When the repository has a row in `ume-design`'s table, design each materially
-visual decision as a Penpot board through `ume-design`, and link the board from
-the OpenSpec design and the issue's **Design** field. The board is the design
-the build loop verifies against.
+- **Repo listed in `ume-design`:** Design each materially visual decision as a Penpot board through `ume-design`, and link the board from the proposal/ticket and the issue's **Design** field.
+- **Repo not listed in `ume-design`:** For UI decisions (mandatory for UI Wayfinder tickets), offer the browser visual companion in its own message before opening it:
+  > This next decision may be clearer visually. I can show mockups, diagrams, or comparisons as we go. Want to use the visual companion?
 
-## UI visual companion
-
-For a repository without a row in `ume-design`'s table: when invoked from a
-UI-related Wayfinder ticket, this section is mandatory:
-classify every question as visual or text-first, and use the companion for each
-materially visual decision after the user accepts the session.
-
-For UI work, offer a visual companion only when the next question would be
-clearer as a mockup, wireframe, flow, diagram, or side-by-side comparison than
-as prose. Make the offer its own message and wait for the answer:
-
-> This next decision may be clearer visually. I can show mockups, diagrams, or
-> comparisons as we go. Want to use the visual companion?
-
-If the user accepts and the host exposes a browser-based visual companion, open
-it for the first visual question. Before starting it, read
-[visual-companion.md](visual-companion.md) and use `scripts/start-server.sh`
-with `--project-dir` and `--open`. Otherwise, use the best available visual
-artifact (for example, an image, diagram, or text wireframe). Decide per
-question whether the visual companion helps; keep requirements, trade-offs, and
-other text-first questions in the normal conversation. If the user declines,
-continue text-only and do not offer again unless they raise it.
-
-For every visual screen, first read the target project's canonical design-system
-knowledge (for example `knowledge/design-system/`). Then verify it against tokens,
-component libraries, and existing UI. Use its tokens, type scale, components,
-and interaction patterns; do not invent a parallel visual language.
+  If accepted and the host supports a browser companion, read [visual-companion.md](visual-companion.md) and start `<skill>/scripts/start-server.sh --project-dir <repo> --open`. Always verify against the target project's design system, tokens, and existing components first. If declined, stay text-only and do not re-offer.
 
 ## Guardrails
 
-- Record accepted decisions in the OpenSpec proposal or design, or in the issue's agent brief when the work skips OpenSpec; update canonical knowledge only after implementation and verification.
-- If the user rejects the change, keep the rationale in the OpenSpec proposal
-  only when it would prevent the same design from being re-proposed later.
+- Record accepted decisions in the OpenSpec proposal/ticket or issue agent brief; update canonical knowledge only after implementation and verification.
+- Keep rejected-change rationale only when it prevents the same design from being re-proposed later.
