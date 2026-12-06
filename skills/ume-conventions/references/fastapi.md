@@ -28,11 +28,8 @@ Load this extension with `python.md`. These are framework rules, not universal P
   must not mutate state, commit a transaction, or perform an unrelated side
   effect. Do not add command buses, query buses, or generic repositories only to
   satisfy this rule.
-- Put an application's domain logic, including small pure calculations such as
-  a derived duration or score, in that application's service module
-  (`services.py` or `service.py`). Add a separate module only for a cohesive
-  unit with its own responsibility and tests, such as tokenization or a parser;
-  a one-function module beside the service module is a placement finding.
+- Put an application's domain logic in that application's service module
+  (`services.py` or `service.py`); see [data-modeling.md#placement](data-modeling.md#placement).
 - Keep ORM models declarative and do not put HTTP concerns in services.
 - Use explicit Pydantic request and response models. Do not return internal ORM or domain objects directly when the response contract should be stable.
 - Declare response models, status codes, and error responses when they are part of the API contract.
@@ -45,9 +42,7 @@ Load this extension with `python.md`. These are framework rules, not universal P
 - Give outbound HTTP calls a timeout, bounded retry policy, and cancellation
   behavior. Known direct calls without `timeout=` are checked mechanically as
   `UME-NET001`; client-wrapper configuration still needs model review.
-- Keep transaction scope clear. Do not start a transaction around unrelated network calls.
-- Make background work safe to retry. Pass stable IDs or serializable input, then re-read current state in the worker.
-- Use an idempotency key or a guarded state transition when two requests can perform the same side effect.
+- Follow [reliability.md](reliability.md) for transaction scope, retry-safe background workers (pass stable IDs and reload), and idempotency keys / guarded transitions.
 
 ## SQLAlchemy 2.x
 
@@ -63,7 +58,7 @@ Load this extension with `python.md`. These are framework rules, not universal P
 - **Mechanical (`UME-SA002`):** New typed models must not use imported
   SQLAlchemy `Column` or `declarative_base()` constructors. Use the repository's
   typed SQLAlchemy 2.x base, `Mapped[...]`, and `mapped_column()`.
-- For new and changed relationships, set `lazy="raise"` and choose eager
+- **Mechanical (`UME-SA003`):** For new and changed relationships, set `lazy="raise"` explicitly and choose eager
   loads per query with `selectinload()` or `joinedload()`; keep list endpoints
   free of N+1 queries.
 - For an unbounded collection, use `lazy="write_only"` instead: read it with a
@@ -134,6 +129,6 @@ clients/<vendor>/
 - Map domain errors to deliberate HTTP responses at one boundary. Do not leak stack traces, secrets, or internal model details.
 - Preserve useful correlation identifiers in logs, but never log raw credentials or full sensitive payloads.
 - Keep OpenAPI names and descriptions stable when clients depend on them.
-- Test the endpoint contract, authorization, invalid input, dependency failures, and side-effect failure paths.
+- Test the endpoint contract, authorization, validation, status/response models, dependency failures, timeouts, concurrency (with independent sessions), and background side effects. Use factories and savepoint-isolated sessions when available (`TestClient` for sync, async client when required).
 
 If the repository uses a specific DI, ORM, task queue, or response envelope, treat that project contract as higher priority than this general extension.

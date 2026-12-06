@@ -7,5 +7,4 @@ straight edge alone is not enough.
 
 Check the rendered result or trace the container's clipping and the child's
 radius and painted bounds in code. When the repository has an automated
-corner-bleed check, name it in the evidence, for example Flyt's Storybook
-`cornerBleed` check.
+corner-bleed check, name it in the evidence.

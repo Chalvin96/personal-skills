@@ -1,4 +1,4 @@
 interface:
   display_name: "OpenSpec Planning"
-  short_description: "Turn requirements into OpenSpec artifacts."
-  default_prompt: "Create the OpenSpec proposal, design, specs, and tasks for this change."
+  short_description: "Turn agreed intent into wayfinder-driven OpenSpec specs, tickets, TRD, and cycles."
+  default_prompt: "Create the wayfinder-driven OpenSpec proposal, behavioral specs, tickets, TRD, and cycles."

@@ -144,8 +144,8 @@ treat their presence as proof of quality.
   origin is unknown, record it as unknown and start with a requirement-first pass.
   For high-risk changes, require a black-box, negative-implementation, mutation,
   or independent human review pass. A reviewer can create independence by deriving
-  expected behavior from the requirement before reading the test; use a subagent
-  only when the user explicitly requests one or the skill is being validated.
+  expected behavior from the requirement before reading the test (or via the
+  review skill's subagent pass when triggered).
 - Check for test gaming: disabled assertions, test-only branches, altered
   production behavior under a test flag, expected values copied from the current
   implementation, and tests that pass without exercising the changed behavior.
@@ -155,56 +155,4 @@ treat their presence as proof of quality.
   code changes even if their line coverage remains high.
 - Keep prompts, fixtures, logs, and test data free of secrets and personal data.
 
-When the repository tests an AI feature, use a separate evaluation mode. Keep the
-model and prompt versions, fixed examples, expected behavior, adversarial cases,
-tool permissions, output schema, latency, cost, and fallback behavior explicit.
-Use deterministic assertions where possible. An LLM judge can provide a labeled
-signal, but it must not be the only binary oracle. Include model testing,
-red-team testing, and field monitoring when the risk requires it.
-
-## Framework notes
-
-- **Python:** name tests by behavior and failure mode. When the repository uses
-  the stricter house style, use
-  `test_<what>_given_<scenario>_expect_<result>` for new or renamed tests. Use controlled clocks,
-  explicit fixtures, and scoped patches. Test exceptions and external-call
-  failures, not only successful return values.
-- **FastAPI:** test the HTTP contract, dependency and object authorization,
-  validation, status and response models, dependency failures, timeouts, and
-  background side effects. Use factories and savepoint-isolated sessions when
-  the repository provides them. Use `TestClient` for normal endpoint tests and
-  an async test boundary when the code under test requires it. Test concurrency
-  with independent sessions and explicit synchronization when a database race
-  is part of the contract.
-- **Django:** use the Django client for route behavior. Check permissions and
-  serializer disclosure. Use transaction-aware tests when transaction behavior,
-  locking, or commit hooks are part of the change.
-- **TypeScript and React:** name new static Vitest tests with the repository's
-  behavior pattern when it has one; prefer user-visible behavior, semantic roles, labels,
-  stable contracts, and explicit async states. Avoid tests that assert component
-  instances, private helpers, CSS structure, or hook call order.
-
-## Review record
-
-Include this evidence in the review when tests are relevant:
-
-```text
-Test evidence:
-- Changed behavior:
-- Scenarios covered:
-- Scenarios not covered:
-- Oracle and independence:
-- Isolation and determinism:
-- Commands run and raw results: (or `not run — not authorized` / `not run — untrusted source`)
-- Mutation, negative, property, or contract evidence:
-```
-
-### Sources
-
-- [NIST GenAI Code Challenge](https://ai-challenges.nist.gov/code) and its
-  [evaluation plan](https://ai-challenges.nist.gov/uassets/GenAI_Test_Code_Pilot_Evaluation_Plan.pdf)
-- [NIST agent-evaluation findings](https://www.nist.gov/caisi/cheating-ai-agent-evaluations)
-- [Stryker mutation-testing metrics](https://stryker-mutator.io/docs/mutation-testing-elements/mutant-states-and-metrics/)
-- [Hypothesis property-based testing](https://hypothesis.readthedocs.io/en/latest/tutorial/introduction.html)
-- [Testing Library guiding principles](https://testing-library.com/docs/guiding-principles/)
-- [Playwright best practices](https://playwright.dev/docs/best-practices)
+When testing an AI feature, keep model/prompt versions, fixed examples, adversarial cases, output schema, latency/cost, and fallback behavior explicit; use deterministic assertions where possible and never treat an LLM judge as the sole binary oracle.

@@ -1,0 +1,5 @@
+interface:
+  display_name: "OpenSpec Apply Change"
+  short_description: "Implement tasks or Wayfinder cycles from an OpenSpec change."
+policy:
+  allow_implicit_invocation: false

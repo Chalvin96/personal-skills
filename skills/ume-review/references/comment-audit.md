@@ -1,17 +1,18 @@
 # Comment audit
 
-Load this reference for every changed production file. Read the Comments and
-knowledge section of
-[simplicity.md](../../ume-conventions/references/simplicity.md) as the policy
-authority.
+Load this reference for every changed production file. Read
+[simplicity.md#comments-and-suppressions](../../ume-conventions/references/simplicity.md#comments-and-suppressions)
+as the policy authority.
 
-Inspect added or modified comments and comments immediately governing changed
-behavior. Do not audit unrelated comments only because their file was touched.
-Apply that reference's disposition policy and classify the audit in the review
-ledger, including the no-finding case.
+`UME-CMT001` (all code comments prohibited) and `UME-SUP001` (bare suppressions
+prohibited) handle inline and block comments mechanically in Pass 1 — do not
+repeat confirmed mechanical hits here.
 
-Cite [simplicity.md](../../ume-conventions/references/simplicity.md), the
-comment line when changed, or the nearest changed line when the comment is
-adjacent to changed behavior. Use suggestion for placement or deletion. Use
-warning only when a stale or misleading comment can cause an incorrect
-implementation.
+In this pass, check only what remains for judgment:
+- added or modified docstrings that narrate implementation instead of a caller contract;
+- rule-coded suppressions whose justification is missing, overly broad, or hiding a real defect;
+- durable rationale deleted from comments that should be recorded in `knowledge/`.
+
+Cite [simplicity.md](../../ume-conventions/references/simplicity.md) and the
+changed line. Use `suggestion` for cleanup or knowledge placement, and `warning`
+when a misleading docstring or unjustified suppression hides a real defect.

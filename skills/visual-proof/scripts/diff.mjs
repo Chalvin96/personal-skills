@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -49,23 +50,18 @@ export async function diffDirectories({ beforeDir, afterDir, outDir }) {
       beforeSize: { width: before.width, height: before.height },
       afterSize: { width: after.width, height: after.height },
       sizeMismatch: result.sizeMismatch,
-      changed: result.changedPixels > 0,
+      changed: result.changedPixels > 0 || result.sizeMismatch,
       class: result.class,
       changedPixels: result.changedPixels,
       softPixels: result.softPixels,
       strongPixels: result.strongPixels,
-      counts: {
-        changed: result.changedPixels,
-        soft: result.softPixels,
-        strong: result.strongPixels,
-      },
       bbox: result.bbox,
       dominantPair: result.dominantPair,
       dominantPairCount: result.dominantPairCount,
       dominantPairShare: result.dominantPairShare,
       triptych: null,
     };
-    if (result.changedPixels > 0) {
+    if (result.changedPixels > 0 || result.sizeMismatch) {
       const triptychName = `${basename(name, '.png')}.png`;
       const triptychPath = join(triptychRoot, triptychName);
       await writeFile(triptychPath, PNG.sync.write(makeTriptych(before, after, result)));
@@ -119,15 +115,16 @@ export function analyzePair(before, after) {
     }
   }
 
+  const sizeMismatch = before.width !== after.width || before.height !== after.height;
   if (changedPixels === 0) {
     return {
       width,
       height,
-      sizeMismatch: before.width !== after.width || before.height !== after.height,
+      sizeMismatch,
       changedPixels: 0,
       softPixels: 0,
       strongPixels: 0,
-      class: 'unchanged',
+      class: sizeMismatch ? 'change' : 'unchanged',
       bbox: null,
       dominantPair: null,
       dominantPairCount: 0,
@@ -142,11 +139,11 @@ export function analyzePair(before, after) {
   return {
     width,
     height,
-    sizeMismatch: before.width !== after.width || before.height !== after.height,
+    sizeMismatch,
     changedPixels,
     softPixels,
     strongPixels,
-    class: dominantPairShare > 0.25 ? 'change' : 'noise',
+    class: sizeMismatch || strongPixels > 0 || dominantPairShare > 0.25 ? 'change' : 'noise',
     bbox: {
       x: minX,
       y: minY,
@@ -255,7 +252,7 @@ function padImage(source, width, height) {
 }
 
 function colorAt(png, offset) {
-  return [png.data[offset], png.data[offset + 1], png.data[offset + 2]];
+  return [png.data[offset], png.data[offset + 1], png.data[offset + 2], png.data[offset + 3]];
 }
 
 async function pngNames(directory) {
@@ -264,11 +261,16 @@ async function pngNames(directory) {
 
 function parseArgs(argv) {
   const values = {};
+  const allowed = new Set(['before', 'after', 'out']);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--help' || argument === '-h') return { help: true };
     if (!argument.startsWith('--')) throw new Error(`unknown argument: ${argument}`);
-    const [key, inlineValue] = argument.slice(2).split('=', 2);
+    const raw = argument.slice(2);
+    const separator = raw.indexOf('=');
+    const key = separator === -1 ? raw : raw.slice(0, separator);
+    const inlineValue = separator === -1 ? undefined : raw.slice(separator + 1);
+    if (!allowed.has(key)) throw new Error(`unknown argument: --${key}`);
     if (inlineValue !== undefined) values[key] = inlineValue;
     else {
       const value = argv[index + 1];
@@ -284,7 +286,7 @@ function usage() {
   return 'Usage: node scripts/diff.mjs --before <dir> --after <dir> --out <dir>';
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (args.help) {

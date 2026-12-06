@@ -1,0 +1,5 @@
+interface:
+  display_name: "Ume Skill Authoring"
+  short_description: "Safely edit or add skills in the personal-skills repository."
+policy:
+  allow_implicit_invocation: false

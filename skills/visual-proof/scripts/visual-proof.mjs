@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -21,7 +22,9 @@ function splitPageArgs(argv) {
     if (argument === '--serve') {
       pageArgs.push(argument);
     } else if (argument === '--port' || argument === '--host') {
-      pageArgs.push(argument, argv[index + 1]);
+      const next = argv[index + 1];
+      if (!next || next.startsWith('--')) throw new Error(`missing value for ${argument}`);
+      pageArgs.push(argument, next);
       index += 1;
     } else if (argument.startsWith('--port=') || argument.startsWith('--host=')) {
       pageArgs.push(argument);
@@ -44,7 +47,7 @@ function usage() {
   return 'Usage: node scripts/visual-proof.mjs --out <dir> [capture options] [--serve] [--port <port>] [--host <host>]';
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const argv = process.argv.slice(2);
     if (argv.includes('--help') || argv.includes('-h')) {

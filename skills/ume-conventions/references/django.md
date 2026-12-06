@@ -12,28 +12,23 @@ Load this extension with `python.md`. These rules do not apply to FastAPI code.
 
 ## Views and services
 
-- Keep views thin. Put query composition and business rules in a service or domain boundary.
-- Serialize data before logging a success event. A serialization failure must not produce a false success log.
-- Log exception class and useful identifiers, not raw request bodies or sensitive payloads.
-- Use `django.conf.settings`, not direct settings-module imports, when accessing
-  configured values. Direct settings-module imports are mechanically checked as
-  `UME-DJ001` when Django repository evidence exists.
+- Keep views thin; put query composition and business rules in a service or domain boundary (see [data-modeling.md#placement](data-modeling.md#placement)).
+- Serialize data before logging a success event; log exception class and identifiers, never raw request bodies or sensitive payloads.
+- **Mechanical (`UME-DJ001`):** Use `django.conf.settings`, never direct settings-module imports.
+- **Mechanical (`UME-DJ002`):** Avoid `mark_safe` (use `format_html`/templates) and unparameterized `.raw()`/`.extra()`/interpolated `.execute()`.
 
 ## ORM and concurrency
 
-- Trace concurrent writers. `transaction.atomic` alone does not prevent two requests from passing the same check; use row locking, conditional updates, or an idempotent transition where required.
-- Fire external side effects after commit when the database state must exist first.
-- Pass stable IDs to queues and reload current state in the worker. Do not enqueue mutable model objects.
-- Use narrow updates when saving a model so unrelated concurrent changes are not overwritten.
-- Check query count and relation loading for list, admin, and serializer paths.
+- Follow [reliability.md](reliability.md) for concurrent writers (`transaction.atomic` alone does not prevent races — use row locking, conditional updates, or idempotent transitions), post-commit side effects (`transaction.on_commit`), narrow updates, and passing stable IDs to workers.
+- Eager-load relations (`select_related` / `prefetch_related`) on list, admin, and serializer paths to avoid N+1 queries; in tests, assert returned/persisted results rather than brittle query-count assertions (`UME-TEST003`).
 
 ## Models, admin, and migrations
 
-- Give status fields explicit choices and preserve model metadata that the project relies on.
-- Review serializer fields as disclosure decisions. Check every legacy, versioned, staff, vendor, and customer path that exposes the same object.
+- Give status fields explicit choices and preserve model metadata the project relies on.
+- Review serializer fields as disclosure decisions across every legacy, versioned, staff, vendor, and customer path.
 - Protect custom admin URLs with the admin authorization wrapper and log material changes through the project audit path.
-- Treat migrations as deployable behavior. Review backward compatibility, data volume, locking, and rollout order. Do not hand-edit generated migration bodies without a clear reason.
+- Treat migrations as deployable behavior (`UME-MIG001` flags destructive ops): review backward compatibility, locking, and rollout order; avoid hand-editing generated migration bodies without a documented reason.
 
 ## Tests
 
-Cover permission scope, serializer exposure, query behavior, transaction boundaries, concurrent transitions, and migration safety when the change touches those surfaces.
+Use the Django test client for route behavior; cover permission scope, serializer disclosure, transaction boundaries, concurrent transitions, and migration safety when the change touches those surfaces.

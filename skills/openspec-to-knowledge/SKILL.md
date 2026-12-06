@@ -1,9 +1,12 @@
 ---
 name: openspec-to-knowledge
-description: Distill a verified, completed OpenSpec change into a repository's canonical current-state knowledge. Requires the OpenSpec CLI. Use after implementation and tests pass, before archiving a change, or when the user asks to turn a finished spec into knowledge.
+description: Distill a verified, completed OpenSpec change into a repository's canonical current-state knowledge. Requires the OpenSpec CLI. Use after implementation and tests pass, before archiving a change.
+disable-model-invocation: true
 ---
 
 # OpenSpec to knowledge
+
+If the work is in a registered OpenSpec store, run `openspec store list --json`, pick the store, and pass `--store <id>` on every OpenSpec command; otherwise use the nearest local `openspec/` root.
 
 Use this skill after implementation, not while a change is still exploratory.
 Its outcome is concise current-state knowledge, never a copy of proposal, design,
@@ -18,10 +21,11 @@ or task history.
 3. Extract only durable facts that are true in the final code: behavior,
    contracts, invariants, architecture boundaries, operational procedures, data
    shape, and decisions that future work must know.
-4. Audit every affected OKF area—product, domain, architecture, platform, data,
-   operations, decisions, and references—and update each concept whose current
-   truth changed. Preserve local format, indexes, links, timestamps, and the
-   change log. Remove stale statements found in the same scope.
+4. Audit every affected knowledge area (product, domain, architecture, platform, data,
+   operations, decisions, references — or the repository's configured knowledge
+   taxonomy) and update each concept whose current truth changed. Preserve local
+   format, indexes, links, timestamps, and the change log. Remove stale
+   statements found in the same scope.
 5. Exclude temporary alternatives, rejected options, task checklists, rollout
    narration, and implementation history. Those remain in OpenSpec archive
    artifacts.

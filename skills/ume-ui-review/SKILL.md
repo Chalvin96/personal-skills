@@ -89,6 +89,8 @@ Each assessment names the audience, state, evidence, and consequence. Distinguis
 Deduplicate findings with the parent review. Keep uncertain intent as a question.
 
 End with states and widths reviewed/not reviewed, exclusions with reasons,
-checks and their limits, and one verdict: Approve, Request changes, or Comment.
+checks and their limits, and (when run standalone) one verdict: Approve, Request
+changes, or Comment. When run as a pass inside `ume-review`, fold findings and
+coverage into the parent review's single verdict.
 A bounded screenshot review can have no findings while full UI proof remains
 incomplete. Never turn absent captures or runtime checks into verification.

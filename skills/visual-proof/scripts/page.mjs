@@ -1,12 +1,11 @@
-import { execFile as execFileCallback, spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { promisify } from 'node:util';
-import { join, resolve } from 'node:path';
-import { networkInterfaces } from 'node:os';
+import { createReadStream, realpathSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const execFile = promisify(execFileCallback);
 const DEFAULT_PORT = 8790;
+const DEFAULT_HOST = '127.0.0.1';
 
 export async function writeReviewPage(outDir) {
   const outputRoot = resolve(outDir);
@@ -118,21 +117,23 @@ function renderCard(entry, kind) {
     `${entry.strongPixels} strong`,
     `${entry.class}${mismatch}${share}`,
   ];
+  const widthLabel = width ? `${width}px` : '';
+  const altWidth = width ? ` at ${width} pixels` : '';
   return `<article class="card">
   <div class="card-meta">
     <span class="story">${escapeHtml(story)}</span>
-    <span class="meta">${escapeHtml(width)}px</span>
+    ${widthLabel ? `<span class="meta">${escapeHtml(widthLabel)}</span>` : ''}
     <span class="badge badge-${kind}">${kind}</span>
     <div class="stats">${stats.map((stat) => `<span>${escapeHtml(stat)}</span>`).join('')}</div>
   </div>
   <img class="triptych" src="${escapeAttribute(entry.triptych)}"
-    alt="Before, after, and pixel diff for ${escapeAttribute(story)} at ${escapeAttribute(width)} pixels">
+    alt="Before, after, and pixel diff for ${escapeAttribute(story)}${escapeAttribute(altWidth)}">
 </article>`;
 }
 
-function parseCaptureName(name) {
+export function parseCaptureName(name) {
   const match = name.match(/^(.*)@(\d+)\.png$/);
-  return match ? { story: match[1], width: match[2] } : { story: name, width: 'unknown' };
+  return match ? { story: match[1], width: match[2] } : { story: name.replace(/\.png$/, ''), width: null };
 }
 
 function compareEntries(a, b) {
@@ -148,64 +149,77 @@ function escapeAttribute(value) {
   return escapeHtml(value).replace(/`/g, '&#96;');
 }
 
-function firstLanIpv4() {
-  const interfaces = networkInterfaces();
-  for (const addresses of Object.values(interfaces)) {
-    for (const address of addresses ?? []) {
-      if (address.family === 'IPv4' && !address.internal) return address.address;
-    }
+function contentType(extension) {
+  return ({
+    '.html': 'text/html; charset=utf-8',
+    '.png': 'image/png',
+    '.json': 'application/json; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+  })[extension] ?? 'application/octet-stream';
+}
+
+async function serveRequest(root, request, response) {
+  const requestUrl = new URL(request.url ?? '/', 'http://127.0.0.1');
+  const decodedPath = decodeURIComponent(requestUrl.pathname);
+  const candidate = resolve(root, `.${decodedPath}`);
+  if (candidate !== root && !candidate.startsWith(`${root}/`)) {
+    response.statusCode = 403;
+    response.end('Forbidden');
+    return;
   }
-  return '127.0.0.1';
+  let target = candidate;
+  const details = await stat(target);
+  if (details.isDirectory()) target = join(target, 'index.html');
+  response.statusCode = 200;
+  response.setHeader('Content-Type', contentType(extname(target)));
+  const stream = createReadStream(target);
+  stream.on('error', (error) => {
+    if (!response.headersSent) response.statusCode = 500;
+    response.end(error.message);
+  });
+  stream.pipe(response);
 }
 
 async function servePage(outDir, port, host) {
-  if (port === 8765) throw new Error('port 8765 is reserved and cannot be used');
   const outputRoot = resolve(outDir);
-  const pageUrl = `http://${host}:${port}/index.html`;
-  const server = spawn('python3', ['-m', 'http.server', String(port), '--bind', host], {
-    cwd: outputRoot,
-    stdio: 'inherit',
-  });
-  let settled = false;
-  const exitPromise = new Promise((resolveExit, rejectExit) => {
-    server.once('error', rejectExit);
-    server.once('exit', (code, signal) => {
-      if (!settled) rejectExit(new Error(`review server exited (${code ?? signal})`));
-      else resolveExit();
+  const server = createServer((request, response) => {
+    serveRequest(outputRoot, request, response).catch((error) => {
+      response.statusCode = error.code === 'ENOENT' ? 404 : 500;
+      response.end(error.code === 'ENOENT' ? 'Not found' : error.message);
     });
   });
-  try {
-    await waitForCurl(pageUrl);
-    console.log(pageUrl);
-    await exitPromise;
-  } finally {
-    settled = true;
-    if (!server.killed) server.kill('SIGTERM');
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(port, host, resolveListen);
+  });
+  const pageUrl = `http://${host}:${port}/index.html`;
+  const check = await fetch(pageUrl);
+  if (!check.ok) {
+    server.close();
+    throw new Error(`review server returned ${check.status} for ${pageUrl}`);
   }
-}
-
-async function waitForCurl(url) {
-  let lastError;
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    try {
-      await execFile('curl', ['--fail', '--silent', '--show-error', url], { maxBuffer: 1024 * 1024 });
-      return;
-    } catch (error) {
-      lastError = error;
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
-    }
-  }
-  throw new Error(`could not curl ${url}: ${lastError?.message ?? 'server did not respond'}`);
+  console.log(pageUrl);
+  await new Promise((resolveDone) => {
+    const close = () => server.close(() => resolveDone());
+    process.once('SIGINT', close);
+    process.once('SIGTERM', close);
+  });
 }
 
 function parseArgs(argv) {
-  const values = { port: DEFAULT_PORT, host: firstLanIpv4(), serve: false };
+  const values = { port: DEFAULT_PORT, host: DEFAULT_HOST, serve: false };
+  const allowed = new Set(['out', 'port', 'host']);
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--help' || argument === '-h') return { help: true };
     if (argument === '--serve') { values.serve = true; continue; }
     if (!argument.startsWith('--')) throw new Error(`unknown argument: ${argument}`);
-    const [key, inlineValue] = argument.slice(2).split('=', 2);
+    const raw = argument.slice(2);
+    const separator = raw.indexOf('=');
+    const key = separator === -1 ? raw : raw.slice(0, separator);
+    const inlineValue = separator === -1 ? undefined : raw.slice(separator + 1);
+    if (!allowed.has(key)) throw new Error(`unknown argument: --${key}`);
     if (inlineValue !== undefined) values[key] = inlineValue;
     else {
       const value = argv[index + 1];
@@ -223,7 +237,7 @@ function usage() {
   return 'Usage: node scripts/page.mjs --out <dir> [--serve] [--port <port>] [--host <host>]';
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (args.help) {

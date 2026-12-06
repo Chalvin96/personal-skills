@@ -1,0 +1,3 @@
+interface:
+  display_name: "Ume Handover"
+  short_description: "Write a durable handover brief with verified evidence."

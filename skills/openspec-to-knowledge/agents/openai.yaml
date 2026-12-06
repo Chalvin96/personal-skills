@@ -1,4 +1,6 @@
 interface:
   display_name: "OpenSpec to Knowledge"
-  short_description: "Fold verified OpenSpec changes into current knowledge."
+  short_description: "Fold verified OpenSpec changes into canonical current-state knowledge."
   default_prompt: "Turn this completed OpenSpec change into durable current-state knowledge."
+policy:
+  allow_implicit_invocation: false

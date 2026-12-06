@@ -1,6 +1,7 @@
 ---
 name: ume-skill-authoring
 description: Change or add skills in this repository safely — a five-line brief before editing, a reproduction gate for claimed defects, a new-skill-vs-enhancement ladder, and the mechanical-vs-judgment split. Use when editing any SKILL.md, reference, script, test, or agent file in this repository.
+disable-model-invocation: true
 ---
 
 # Ume Skill Authoring
@@ -66,9 +67,9 @@ after installation.
 
 ## Validation
 
-This repository has no evaluation harness yet; when one exists, its step
-slots in here. Until then, validate every change with the repository's pytest
-suite plus one manual trial of the affected workflow in an isolated worktree.
-Keep transcripts and trial artifacts outside git. Report which layer each
-check actually reached: a passing test file does not validate routing
-behavior, and one trial is one trial, not a pattern.
+Validate every change with:
+1. Repository mechanical hygiene check: `python3 scripts/check_skills_repo.py`.
+2. Python and Node test suites: `pytest scripts/ tests/` and `node --test tests/visual_proof_diff.test.mjs`.
+3. Maintainer judgment evals under `evals/<skill>/` when editing a skill that has them (or one manual isolated trial for other workflow changes, keeping transcripts outside git).
+
+Report which layer each check actually reached: a passing test file does not validate routing behavior, and one trial is one trial, not a pattern.

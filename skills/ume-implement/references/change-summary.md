@@ -1,9 +1,8 @@
 # Change summary
 
 Post this checkpoint before editing when a feature has several entry points
-or starts writing a new kind of persisted record. The one-caller, one-sentence
-skip applies only when neither trigger applies. Also skip when the requester
-has already said to go ahead without a checkpoint.
+or starts writing a new kind of persisted record. Skip when neither trigger
+applies, or when the requester has already said to go ahead without a checkpoint.
 
 Use this summary in the [ume-handover](../../ume-handover/SKILL.md) brief when
 delegating implementation, so the receiver can follow the same proof plan.

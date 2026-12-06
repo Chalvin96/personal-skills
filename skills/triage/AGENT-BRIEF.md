@@ -59,7 +59,7 @@ Be specific about edge cases and error conditions.
 - `functionName()` return type: what it currently returns vs what it should return
 - Config shape: any new configuration options needed
 
-**Design:** Penpot board link for a change that adds or rearranges UI (via `ume-design`), `existing UI` for copy edits and bug fixes inside current screens, or `no UI`
+**Design:** Penpot board link (via `ume-design`) or approved mockup/companion artifact for a change that adds or rearranges UI, `existing UI` for copy edits and bug fixes inside current screens, or `no UI`
 **Spec:** OpenSpec change name, when planning produced one
 
 **Acceptance criteria:**
@@ -139,8 +139,8 @@ checked for matches.
 
 **Key interfaces:**
 - Markdown file format in `.out-of-scope/`: each file should have a
-  `# Concept Name` heading, a `**Decision:**` line, a `**Reason:**` line,
-  and a `**Prior requests:**` list with issue links
+  `# Concept Name` heading, a `## Why this is out of scope` section,
+  and a `## Prior requests` list with issue links
 - The triage workflow should read all `.out-of-scope/*.md` files early
   and match incoming issues against them by concept similarity
 

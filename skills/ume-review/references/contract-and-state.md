@@ -13,17 +13,15 @@ Record these four answers in the review notes:
    useful operation?
 
 When the change consumes another system's payload (an importer, adapter, or
-client), also ask: does the consumer branch on the producer's content rather
-than a published field? String literals, regexes, or structural heuristics over
-payload values, especially source-language text the published schema has no
-field for, are a finding: the meaning belongs in the producer's published
-contract.
+client), apply [data-modeling.md#data-ownership](../../ume-conventions/references/data-modeling.md#data-ownership):
+flag consumer code that branches on producer content rather than a published field.
 
 When durable state is written before later fallible work, require a targeted
 failure test. Force the later work to fail and assert that the surviving state
 is safe or that the documented recovery occurs.
 
-For retries, background work, cancellation, or external resources, include
+For retries, background work, cancellation, or external resources, apply
+[reliability.md](../../ume-conventions/references/reliability.md) and include
 repeated calls, overlapping calls, cancellation, cleanup, and recovery in the
 failure question. For shared state, identify the resource, competing paths,
 plausible interleaving, and synchronization or serialization point.

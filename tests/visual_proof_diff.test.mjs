@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
-import { diffDirectories } from '../scripts/diff.mjs';
+import { diffDirectories } from '../skills/visual-proof/scripts/diff.mjs';
+import { selectStories } from '../skills/visual-proof/scripts/capture.mjs';
+import { parseCaptureName, renderPage } from '../skills/visual-proof/scripts/page.mjs';
 
 const require = createRequire(import.meta.url);
-const { PNG } = require('../vendor/pngjs');
+const { PNG } = require('../skills/visual-proof/vendor/pngjs');
 
 test('identical pair writes stats without a triptych', async () => {
   const root = await mkdtemp(join(tmpdir(), 'visual-proof-test-'));
@@ -84,6 +86,72 @@ test('a solid border change is a change', async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('white size mismatch is classified as a change with a triptych', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'visual-proof-test-'));
+  try {
+    const { before, after, out } = await fixtureDirectories(root);
+    await writeFixture(join(before, 'grow.png'), solid(4, 4, [255, 255, 255]));
+    await writeFixture(join(after, 'grow.png'), solid(4, 8, [255, 255, 255]));
+    const stats = await diffDirectories({ beforeDir: before, afterDir: after, outDir: out });
+    assert.equal(stats['grow.png'].sizeMismatch, true);
+    assert.equal(stats['grow.png'].changed, true);
+    assert.equal(stats['grow.png'].class, 'change');
+    assert.equal(stats['grow.png'].triptych, 'triptychs/grow.png');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('multi-color strong gradient change is classified as change, not noise', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'visual-proof-test-'));
+  try {
+    const { before, after, out } = await fixtureDirectories(root);
+    const beforeImage = solid(8, 8, [0, 0, 0]);
+    const afterImage = solid(8, 8, [0, 0, 0]);
+    for (let x = 0; x < 8; x += 1) {
+      setPixel(afterImage, x, 0, [40 + x * 25, 0, 0]);
+    }
+    await writeFixture(join(before, 'grad.png'), beforeImage);
+    await writeFixture(join(after, 'grad.png'), afterImage);
+    const stats = await diffDirectories({ beforeDir: before, afterDir: after, outDir: out });
+    assert.equal(stats['grad.png'].strongPixels, 8);
+    assert.equal(stats['grad.png'].class, 'change');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('selectStories all skips new head-only stories without crashing', () => {
+  const base = { entries: { 'btn--default': { id: 'btn--default', type: 'story' } } };
+  const head = {
+    entries: {
+      'btn--default': { id: 'btn--default', type: 'story' },
+      'btn--new': { id: 'btn--new', type: 'story' },
+    },
+  };
+  const selected = selectStories('all', head, base);
+  assert.deepEqual(selected.map((s) => s.id), ['btn--default']);
+});
+
+test('parseCaptureName and renderPage omit unknownpx for unannotated filenames', () => {
+  assert.deepEqual(parseCaptureName('home.png'), { story: 'home', width: null });
+  const html = renderPage({
+    changes: [{
+      name: 'home.png',
+      changedPixels: 10,
+      softPixels: 0,
+      strongPixels: 10,
+      class: 'change',
+      sizeMismatch: false,
+      dominantPairShare: 1,
+      triptych: 'triptychs/home.png',
+    }],
+    noise: [],
+    unchanged: [],
+  });
+  assert.ok(!html.includes('unknownpx'));
 });
 
 async function fixtureDirectories(root) {

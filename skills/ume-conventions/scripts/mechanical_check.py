@@ -1,28 +1,53 @@
 #!/usr/bin/env python3
 """Run deterministic Ume convention checks on changed source files.
 
-The checker uses Python's AST for Python files and conservative source scans
-for CSS, JavaScript, and TypeScript files. It never imports or executes
-the target project.
+The checker uses Python's AST and tokenizer for Python files and offset-preserving
+lexical scans for CSS, JavaScript, and TypeScript files. It never imports or
+executes the target project.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import io
 import json
 import re
 import sys
+import tokenize
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
 from design_tokens import check_design_tokens, discover_tokens, is_generated_source
+from token_source import (
+    collect_css_comments,
+    collect_javascript_comments,
+    mask_javascript,
+)
 
 
 K_SOURCE_SUFFIXES = {".css", ".js", ".jsx", ".py", ".pyi", ".ts", ".tsx"}
-K_SKIP_DIRS = {".git", ".mypy_cache", ".pytest_cache", "__pycache__", "build", "dist", "node_modules"}
+K_SKIP_DIRS = {
+    ".git",
+    ".mypy_cache",
+    ".next",
+    ".nuxt",
+    ".pytest_cache",
+    ".turbo",
+    ".venv",
+    "__pycache__",
+    "build",
+    "coverage",
+    "dist",
+    "node_modules",
+    "out",
+    "storybook-static",
+    "third_party",
+    "vendor",
+    "venv",
+}
 K_TRANSPORT_MODULES = {"aiohttp", "httpx", "requests", "urllib"}
 K_HTTP_METHODS = {"delete", "get", "head", "patch", "post", "put", "request"}
 K_NETWORK_CALLS = {
@@ -44,9 +69,20 @@ K_SECRET_NAME = re.compile(
     r"(?:API_KEY|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|CLIENT_SECRET)$",
     re.IGNORECASE,
 )
+K_JS_SECRET_ASSIGN = re.compile(
+    r"\b[A-Za-z0-9_]*(?:API_KEY|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|CLIENT_SECRET)\b\s*[:=]\s*(['\"])(.*?)\1",
+    re.IGNORECASE,
+)
+K_SECRET_VALUE = re.compile(
+    r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)"
+)
 K_SNAKE_CASE = re.compile(r"^[a-z_][a-z0-9_]*$")
+K_UNITTEST_LIFECYCLE = frozenset(
+    {"setUp", "tearDown", "setUpClass", "tearDownClass", "setUpModule", "tearDownModule"}
+)
 K_CONSTANT_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 K_PASCAL_CASE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
+K_PYTHON_CLASS_NAME = re.compile(r"^_?[A-Z][A-Za-z0-9]*$")
 K_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 K_NOQA = re.compile(
     r"(?:#|//|/\*).*?(?:noqa|ume-ignore):\s*([A-Za-z0-9_-]+(?:\s*,\s*[A-Za-z0-9_-]+)*)",
@@ -57,13 +93,52 @@ K_CLASS_ASSERTION = re.compile(r"\.(?:toHaveClass|className|classList)\b")
 K_CLASS_ASSERTION_EXEMPT_DIRS = ("packages/ui/",)
 K_SLEEP_CALLS = {"time.sleep", "asyncio.sleep"}
 K_CLOCK_MEASURE_CALLS = {"time.perf_counter", "time.perf_counter_ns"}
-K_SQL_PLAN = re.compile(r"^\s*EXPLAIN\s+(?:ANALYZE\b|VERBOSE\b|\(|SELECT\b|INSERT\b|UPDATE\b|DELETE\b|WITH\b)")
+K_SQL_PLAN = re.compile(
+    r"^\s*EXPLAIN\s+(?:ANALYZE\b|VERBOSE\b|\(|SELECT\b|INSERT\b|UPDATE\b|DELETE\b|WITH\b)"
+)
 K_SQL_CAPTURE_EVENTS = {"before_cursor_execute", "after_cursor_execute"}
 K_JS_SLEEP = re.compile(
     r"\.waitForTimeout\s*\(|new\s+Promise\s*\(\s*\(?\s*[A-Za-z_$][\w$]*\s*\)?\s*=>\s*setTimeout\s*\("
 )
 K_JS_ZERO_TIMEOUT = re.compile(r"setTimeout\s*\(\s*[A-Za-z_$][\w$]*\s*,\s*0\s*\)")
 K_JS_CLOCK_MEASURE = re.compile(r"\bperformance\.now\s*\(")
+K_DATABASE_ROOTS = {"db", "database", "session", "unit_of_work", "uow"}
+K_TYPE_VAR_CONSTRUCTORS = {"TypeVar", "ParamSpec", "TypeVarTuple", "typing.TypeVar", "typing.ParamSpec", "typing.TypeVarTuple"}
+K_BOOLEAN_BAD_PREFIX = re.compile(r"^_?(?:should|can|supports|needs)_[a-z0-9_]+$")
+K_PYTHON_DEBUG_CALLS = {"breakpoint", "pdb.set_trace", "ipdb.set_trace"}
+K_PY_ENCODING = re.compile(r"^#\s*.*coding[:=]\s*[-\w.]+")
+K_PY_DIRECTIVE = re.compile(
+    r"^#\s*(?:(?:ruff:\s*)?noqa:\s*[A-Za-z0-9_,-]+|ume-ignore:\s*[A-Za-z0-9_,-]+|type:\s*ignore\[[^\]]+\]|pyright:\s*\S+|pragma:\s*no\s+cover\b|fmt:\s*(?:off|on|skip)\b|isort:\s*\S+)",
+    re.IGNORECASE,
+)
+K_PY_BARE_SUPPRESSION = re.compile(
+    r"^#\s*(?:(?:ruff:\s*)?noqa(?:\s*$|\s+[^:])|ume-ignore(?:\s*$|\s+[^:])|type:\s*ignore(?:\s*$|\s+(?!\[)))",
+    re.IGNORECASE,
+)
+K_JS_DIRECTIVE = re.compile(
+    r"^(?:///\s*<reference\b|(?://|/\*)\s*(?:ume-ignore:\s*[A-Za-z0-9_,-]+|eslint-disable(?:-(?:next-)?line)?\s+[A-Za-z0-9@/_-]+|@ts-expect-error\s+\S+|@ts-nocheck\b|@vite-ignore\b|prettier-ignore\b|biome-ignore\s+\S+|(?:v8|c8|istanbul)\s+ignore\s+\S+))",
+    re.IGNORECASE,
+)
+K_JS_BARE_SUPPRESSION = re.compile(
+    r"^(?://|/\*)\s*(?:ume-ignore(?:\s*(?:\*/)?$|\s+[^:])|eslint-disable(?:-(?:next-)?line)?(?:\s*(?:\*/)?$|\s*--)|@ts-ignore\b|@ts-expect-error\s*(?:\*/)?$)",
+    re.IGNORECASE,
+)
+K_CSS_DIRECTIVE = re.compile(
+    r"^/\*\s*(?:ume-ignore:\s*[A-Za-z0-9_,-]+|stylelint-disable(?:-(?:next-)?line)?\s+[A-Za-z0-9/_-]+|prettier-ignore\b)",
+    re.IGNORECASE,
+)
+K_CSS_BARE_SUPPRESSION = re.compile(
+    r"^/\*\s*(?:ume-ignore(?:\s*\*/$|\s+[^:])|stylelint-disable(?:-(?:next-)?line)?\s*(?:--|\*/))",
+    re.IGNORECASE,
+)
+K_MIGRATION_DESTRUCTIVE_CALLS = {
+    "op.drop_table",
+    "op.drop_column",
+    "migrations.DeleteModel",
+    "migrations.RemoveField",
+    "DeleteModel",
+    "RemoveField",
+}
 
 
 @dataclass(frozen=True)
@@ -72,6 +147,118 @@ class Finding:
     path: str
     line: int
     message: str
+
+
+class Checker:
+    def __init__(self, root: Path, changed_lines: dict[str, set[int]] | None) -> None:
+        self.root = root
+        self.changed_lines = changed_lines
+        self.findings: list[Finding] = []
+        self._seen: set[Finding] = set()
+
+    def emit(
+        self,
+        path: str,
+        line: int,
+        rule: str,
+        message: str,
+        lines: list[str],
+        related_lines: Iterable[int] = (),
+    ) -> None:
+        candidates = [line, *related_lines]
+        if _is_suppressed(lines, line, rule):
+            return
+        if self.changed_lines is not None:
+            changed = self.changed_lines.get(path, set())
+            changed_candidates = [candidate for candidate in candidates if candidate in changed]
+            if not changed_candidates:
+                return
+            line = changed_candidates[0]
+        if _is_suppressed(lines, line, rule):
+            return
+        finding = Finding(rule, path, line, message)
+        if finding not in self._seen:
+            self._seen.add(finding)
+            self.findings.append(finding)
+
+
+def main() -> int:
+    args = _parse_args()
+    root = Path(args.root).resolve()
+    changed_lines: dict[str, set[int]] | None = None
+    if args.diff_stdin:
+        changed_lines = _parse_diff(sys.stdin.read())
+        inputs = list(changed_lines)
+    else:
+        inputs = args.paths or ["."]
+
+    source_paths = _collect_source_paths(root, inputs)
+    checker = Checker(root, changed_lines)
+    all_source_paths = _collect_source_paths(root, ["."])
+    token_catalog = discover_tokens(all_source_paths)
+    existing = {relative for relative, _ in all_source_paths}
+    imported_modules = _collect_repo_python_imports(all_source_paths)
+    django_evidence = (
+        (root / "manage.py").exists()
+        or _has_dependency_evidence(root, "django")
+        or "django" in imported_modules
+    )
+    sqlalchemy_evidence = (
+        _has_dependency_evidence(root, "sqlalchemy") or "sqlalchemy" in imported_modules
+    )
+    fastapi_evidence = (
+        _has_dependency_evidence(root, "fastapi") or "fastapi" in imported_modules
+    )
+    react_dependency = _has_dependency_evidence(root, "react")
+
+    for relative, file in source_paths:
+        try:
+            text = file.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if is_generated_source(text):
+            continue
+        lines = text.splitlines()
+        suffix = file.suffix.lower()
+        _check_secret_prefixes(checker, relative, lines)
+        if suffix in {".py", ".pyi"}:
+            _check_python_comments(checker, relative, text, lines)
+            _check_python(
+                checker,
+                relative,
+                text,
+                django_evidence,
+                sqlalchemy_evidence,
+                fastapi_evidence,
+            )
+        elif suffix == ".css":
+            _check_css_comments(checker, relative, text, lines)
+        else:
+            _check_javascript(checker, relative, text, react_dependency)
+
+        if suffix not in {".py", ".pyi"}:
+            for finding in check_design_tokens(relative, text, token_catalog):
+                checker.emit(
+                    relative,
+                    finding.line,
+                    finding.rule,
+                    finding.message,
+                    lines,
+                    finding.related_lines,
+                )
+
+    _check_client_layout(
+        checker, [relative for relative, _ in source_paths], existing, fastapi_evidence
+    )
+    checker.findings.sort(key=lambda finding: (finding.path, finding.line, finding.rule))
+    if args.format == "json":
+        print(json.dumps([asdict(finding) for finding in checker.findings], indent=2))
+    elif checker.findings:
+        for finding in checker.findings:
+            print(f"{finding.rule} {finding.path}:{finding.line} — {finding.message}")
+    else:
+        print("No mechanical findings.")
+    return 1 if checker.findings else 0
 
 
 def _is_single_private(name: str) -> bool:
@@ -91,6 +278,15 @@ def _build_root_name(node: ast.AST) -> str | None:
     while isinstance(node, ast.Attribute):
         node = node.value
     return node.id if isinstance(node, ast.Name) else None
+
+
+def _is_database_receiver(node: ast.AST) -> bool:
+    root = _build_root_name(node)
+    if root in K_DATABASE_ROOTS:
+        return True
+    if isinstance(node, ast.Attribute) and node.attr in K_DATABASE_ROOTS:
+        return True
+    return False
 
 
 def _collect_target_names(node: ast.AST) -> Iterable[str]:
@@ -127,35 +323,14 @@ def _is_suppressed(lines: list[str], line: int, rule: str) -> bool:
     return False
 
 
-class Checker:
-    def __init__(self, root: Path, changed_lines: dict[str, set[int]] | None) -> None:
-        self.root = root
-        self.changed_lines = changed_lines
-        self.findings: list[Finding] = []
-
-    def emit(
-        self,
-        path: str,
-        line: int,
-        rule: str,
-        message: str,
-        lines: list[str],
-        related_lines: Iterable[int] = (),
-    ) -> None:
-        candidates = [line, *related_lines]
-        if _is_suppressed(lines, line, rule):
-            return
-        if self.changed_lines is not None:
-            changed = self.changed_lines.get(path, set())
-            changed_candidates = [candidate for candidate in candidates if candidate in changed]
-            if not changed_candidates:
-                return
-            line = changed_candidates[0]
-        if _is_suppressed(lines, line, rule):
-            return
-        finding = Finding(rule, path, line, message)
-        if finding not in self.findings:
-            self.findings.append(finding)
+def _walk_function_body(function: ast.AST) -> Iterable[ast.AST]:
+    stack = list(getattr(function, "body", ()))
+    while stack:
+        current = stack.pop()
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        yield current
+        stack.extend(ast.iter_child_nodes(current))
 
 
 def _collect_python_imports(tree: ast.AST) -> tuple[set[str], set[str], set[str]]:
@@ -195,45 +370,47 @@ def _is_route_decorator(node: ast.AST) -> bool:
     return node.func.attr in K_HTTP_METHODS - {"request"}
 
 
-def _has_python_module_import(tree: ast.AST, module: str) -> bool:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(
-            alias.name == module or alias.name.startswith(f"{module}.") for alias in node.names
-        ):
-            return True
-        if isinstance(node, ast.ImportFrom) and node.module and (
-            node.module == module or node.module.startswith(f"{module}.")
-        ):
-            return True
-    return False
+def _manifest_files(root: Path) -> Iterable[Path]:
+    patterns = (
+        "pyproject.toml",
+        "requirements*.txt",
+        "setup.cfg",
+        "setup.py",
+        "Pipfile",
+        "package.json",
+    )
+    for pattern in patterns:
+        yield from root.glob(pattern)
+        for child in root.iterdir():
+            if child.is_dir() and child.name not in K_SKIP_DIRS:
+                yield from child.glob(pattern)
 
 
 def _has_dependency_evidence(root: Path, package: str) -> bool:
     package = package.lower()
-    for pattern in ("pyproject.toml", "requirements*.txt", "setup.cfg", "setup.py", "Pipfile", "package.json"):
-        for file in root.glob(pattern):
+    for file in _manifest_files(root):
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if file.name == "package.json":
             try:
-                text = file.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
+                manifest = json.loads(text)
+            except json.JSONDecodeError:
                 continue
-            if file.name == "package.json":
-                try:
-                    manifest = json.loads(text)
-                except json.JSONDecodeError:
-                    continue
-                dependency_sections = (
-                    "dependencies",
-                    "devDependencies",
-                    "peerDependencies",
-                    "optionalDependencies",
-                )
-                if any(package in manifest.get(section, {}) for section in dependency_sections):
-                    return True
-                continue
-            if re.search(rf"(?im)^\s*[\"']?{re.escape(package)}[\"']?\s*(?:[<>=!~\[]|$)", text):
+            dependency_sections = (
+                "dependencies",
+                "devDependencies",
+                "peerDependencies",
+                "optionalDependencies",
+            )
+            if any(package in manifest.get(section, {}) for section in dependency_sections):
                 return True
-            if re.search(rf"(?i)[\"']{re.escape(package)}[\"']", text):
-                return True
+            continue
+        if re.search(rf"(?im)^\s*[\"']?{re.escape(package)}[\"']?\s*(?:[<>=!~\[]|$)", text):
+            return True
+        if re.search(rf"(?i)[\"']{re.escape(package)}[\"']", text):
+            return True
     return False
 
 
@@ -260,6 +437,127 @@ def _is_k_constant_scope(path: str) -> bool:
     return True
 
 
+def _check_secret_prefixes(checker: Checker, path: str, lines: list[str]) -> None:
+    for number, line in enumerate(lines, 1):
+        if K_SECRET_VALUE.search(line):
+            checker.emit(
+                path,
+                number,
+                "UME-SEC004",
+                "known secret token or private key prefix appears in source",
+                lines,
+            )
+
+
+def _check_python_comments(checker: Checker, path: str, text: str, lines: list[str]) -> None:
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        for token in tokens:
+            if token.type != tokenize.COMMENT:
+                continue
+            comment = token.string.strip()
+            line_number = token.start[0]
+            if line_number == 1 and comment.startswith("#!"):
+                continue
+            if line_number in {1, 2} and K_PY_ENCODING.match(comment):
+                continue
+            if K_PY_BARE_SUPPRESSION.match(comment):
+                checker.emit(
+                    path,
+                    line_number,
+                    "UME-SUP001",
+                    "bare suppression disables checks without naming an explicit rule code",
+                    lines,
+                )
+                continue
+            if K_PY_DIRECTIVE.match(comment):
+                continue
+            checker.emit(
+                path,
+                line_number,
+                "UME-CMT001",
+                "code comments are prohibited; express intent in names, types, tests, or knowledge docs",
+                lines,
+            )
+    except tokenize.TokenError:
+        return
+
+
+def _check_css_comments(checker: Checker, path: str, text: str, lines: list[str]) -> None:
+    for offset, comment in collect_css_comments(text):
+        line_number = text.count("\n", 0, offset) + 1
+        stripped = comment.strip()
+        if K_CSS_BARE_SUPPRESSION.match(stripped):
+            checker.emit(
+                path,
+                line_number,
+                "UME-SUP001",
+                "bare suppression disables checks without naming an explicit rule code",
+                lines,
+            )
+            continue
+        if K_CSS_DIRECTIVE.match(stripped):
+            continue
+        checker.emit(
+            path,
+            line_number,
+            "UME-CMT001",
+            "code comments are prohibited; express intent in names, types, tests, or knowledge docs",
+            lines,
+        )
+
+
+def _is_noop_handler_body(body: list[ast.stmt]) -> bool:
+    if len(body) != 1:
+        return False
+    statement = body[0]
+    if isinstance(statement, ast.Pass):
+        return True
+    if (
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Constant)
+        and statement.value.value is Ellipsis
+    ):
+        return True
+    return False
+
+
+def _is_broad_exception_type(handler_type: ast.expr | None) -> bool:
+    if handler_type is None:
+        return True
+    if isinstance(handler_type, ast.Name):
+        return handler_type.id in {"Exception", "BaseException"}
+    if isinstance(handler_type, ast.Tuple):
+        return any(
+            isinstance(elt, ast.Name) and elt.id in {"Exception", "BaseException"}
+            for elt in handler_type.elts
+        )
+    return False
+
+
+def _is_bool_annotation(annotation: ast.expr | None) -> bool:
+    if annotation is None:
+        return False
+    if isinstance(annotation, ast.Name) and annotation.id == "bool":
+        return True
+    if isinstance(annotation, ast.Constant) and annotation.value == "bool":
+        return True
+    return False
+
+
+def _is_migration_nullable_false_without_default(call: ast.Call) -> bool:
+    if _build_qualified_name(call.func) != "op.alter_column":
+        return False
+    nullable_false = any(
+        kw.arg == "nullable"
+        and isinstance(kw.value, ast.Constant)
+        and kw.value.value is False
+        for kw in call.keywords
+    )
+    has_default = any(kw.arg == "server_default" for kw in call.keywords)
+    return nullable_false and not has_default
+
+
 def _check_python(
     checker: Checker,
     path: str,
@@ -282,31 +580,89 @@ def _check_python(
         return
 
     imported_names, legacy_names, legacy_qualified = _collect_python_imports(tree)
-
-    if _is_python_test_path(path):
+    django_imported = _has_python_module_import(tree, "django")
+    test_path = _is_python_test_path(path)
+    migration_path = _is_migration_path(path)
+    if test_path:
         _check_python_test_patterns(checker, path, tree, lines)
 
-    if django_evidence:
+    if django_evidence or django_imported:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                invalid = any(alias.name == "settings" or alias.name.endswith(".settings") for alias in node.names)
+                if any(
+                    alias.name == "settings" or alias.name.endswith(".settings")
+                    for alias in node.names
+                ):
+                    checker.emit(
+                        path,
+                        node.lineno,
+                        "UME-DJ001",
+                        "import Django settings through `django.conf.settings`, not a settings module",
+                        lines,
+                    )
             elif isinstance(node, ast.ImportFrom):
-                invalid = bool(node.module and (node.module == "settings" or node.module.endswith(".settings")))
-            else:
-                continue
-            if invalid:
-                checker.emit(
-                    path,
-                    node.lineno,
-                    "UME-DJ001",
-                    "import Django settings through `django.conf.settings`, not a settings module",
-                    lines,
-                )
+                if node.module and (
+                    node.module == "settings"
+                    or node.module.endswith(".settings")
+                    or (
+                        node.module != "django.conf"
+                        and any(alias.name == "settings" for alias in node.names)
+                    )
+                ):
+                    checker.emit(
+                        path,
+                        node.lineno,
+                        "UME-DJ001",
+                        "import Django settings through `django.conf.settings`, not a settings module",
+                        lines,
+                    )
+                if node.module and (
+                    node.module == "django.utils.safestring"
+                    or node.module.startswith("django.utils.safestring.")
+                ) and any(alias.name == "mark_safe" for alias in node.names):
+                    checker.emit(
+                        path,
+                        node.lineno,
+                        "UME-DJ002",
+                        "`mark_safe` bypasses HTML escaping; use `format_html` or a template",
+                        lines,
+                    )
+            elif isinstance(node, ast.Call):
+                qualified = _build_qualified_name(node.func)
+                if qualified in {
+                    "mark_safe",
+                    "safestring.mark_safe",
+                    "django.utils.safestring.mark_safe",
+                }:
+                    checker.emit(
+                        path,
+                        node.lineno,
+                        "UME-DJ002",
+                        "`mark_safe` bypasses HTML escaping; use `format_html` or a template",
+                        lines,
+                    )
+                elif isinstance(node.func, ast.Attribute) and node.func.attr in {"raw", "extra"}:
+                    checker.emit(
+                        path,
+                        node.lineno,
+                        "UME-DJ002",
+                        f"raw SQL helper `.{node.func.attr}()` needs an explicit parameterization check",
+                        lines,
+                    )
+                elif isinstance(node.func, ast.Attribute) and node.func.attr == "execute":
+                    if node.args and isinstance(node.args[0], (ast.JoinedStr, ast.BinOp)):
+                        checker.emit(
+                            path,
+                            node.lineno,
+                            "UME-DJ002",
+                            "dynamically interpolated SQL passed to `.execute()`; pass bound parameters",
+                            lines,
+                        )
 
     mutable_nodes = (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            defaults = [default for default in node.args.defaults]
+            defaults = list(node.args.defaults)
             defaults.extend(default for default in node.args.kw_defaults if default is not None)
             for default in defaults:
                 if isinstance(default, mutable_nodes) or (
@@ -320,11 +676,19 @@ def _check_python(
                         "mutable default argument; use a sentinel or a factory",
                         lines,
                     )
+            if _is_bool_annotation(node.returns) and K_BOOLEAN_BAD_PREFIX.fullmatch(node.name):
+                checker.emit(
+                    path,
+                    node.lineno,
+                    "UME-PY008",
+                    f"boolean callable `{node.name}` uses a non-canonical prefix; prefer `is_` or `has_`",
+                    lines,
+                )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if _is_single_private(alias.name.rsplit(".", 1)[-1]):
+                if any(_is_single_private(part) for part in alias.name.split(".")):
                     checker.emit(
                         path,
                         node.lineno,
@@ -333,6 +697,14 @@ def _check_python(
                         lines,
                     )
         elif isinstance(node, ast.ImportFrom):
+            if node.module and any(_is_single_private(part) for part in node.module.split(".")):
+                checker.emit(
+                    path,
+                    node.lineno,
+                    "UME-PY002",
+                    "private module name is imported across a file boundary",
+                    lines,
+                )
             for alias in node.names:
                 if _is_single_private(alias.name):
                     checker.emit(
@@ -366,6 +738,17 @@ def _check_python(
                         "private attribute is accessed dynamically across a file boundary",
                         lines,
                     )
+        elif isinstance(node, ast.ExceptHandler):
+            if node.type is None or (
+                _is_broad_exception_type(node.type) and _is_noop_handler_body(node.body)
+            ):
+                checker.emit(
+                    path,
+                    node.lineno,
+                    "UME-PY007",
+                    "bare or silent broad exception handler hides failures; catch a specific exception and handle or re-raise it",
+                    lines,
+                )
 
     for node in ast.walk(tree):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -375,7 +758,11 @@ def _check_python(
             continue
         values = node.value.elts if isinstance(node.value, (ast.List, ast.Tuple, ast.Set)) else []
         for value in values:
-            if isinstance(value, ast.Constant) and isinstance(value.value, str) and _is_single_private(value.value):
+            if (
+                isinstance(value, ast.Constant)
+                and isinstance(value.value, str)
+                and _is_single_private(value.value)
+            ):
                 checker.emit(
                     path,
                     value.lineno,
@@ -429,7 +816,11 @@ def _check_python(
 
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if not node.name.startswith("__") and not K_SNAKE_CASE.fullmatch(node.name):
+            if (
+                not node.name.startswith("__")
+                and node.name not in K_UNITTEST_LIFECYCLE
+                and not K_SNAKE_CASE.fullmatch(node.name)
+            ):
                 checker.emit(
                     path,
                     node.lineno,
@@ -437,22 +828,29 @@ def _check_python(
                     f"function name `{node.name}` is not snake_case",
                     lines,
                 )
-        elif isinstance(node, ast.ClassDef) and not K_PASCAL_CASE.fullmatch(node.name):
+        elif isinstance(node, ast.ClassDef) and not K_PYTHON_CLASS_NAME.fullmatch(node.name):
             checker.emit(
                 path,
                 node.lineno,
                 "UME-PY004",
-                    f"class name `{node.name}` is not PascalCase",
-                    lines,
-                )
+                f"class name `{node.name}` is not PascalCase",
+                lines,
+            )
 
     if _is_k_constant_scope(path):
         for node in tree.body:
             if isinstance(node, ast.Assign):
                 targets = node.targets
+                assigned_value = node.value
             elif isinstance(node, ast.AnnAssign) and node.value is not None:
                 targets = [node.target]
+                assigned_value = node.value
             else:
+                continue
+            if (
+                isinstance(assigned_value, ast.Call)
+                and _build_qualified_name(assigned_value.func) in K_TYPE_VAR_CONSTRUCTORS
+            ):
                 continue
             invalid_names = [
                 name
@@ -490,20 +888,36 @@ def _check_python(
                 f"unsafe evaluation or deserialization call `{qualified}`",
                 lines,
             )
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _build_qualified_name(node.func) in K_NETWORK_CALLS:
-            if not _has_keyword(node, "timeout"):
-                checker.emit(
-                    path,
-                    node.lineno,
-                    "UME-NET001",
-                    "direct external call has no explicit timeout",
-                    lines,
-                )
+        if not test_path and qualified in K_PYTHON_DEBUG_CALLS:
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-DBG001",
+                f"debug statement `{qualified}()` left in source",
+                lines,
+            )
+        if qualified in K_NETWORK_CALLS and not _has_keyword(node, "timeout"):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-NET001",
+                "direct external call has no explicit timeout",
+                lines,
+            )
+        if migration_path and (
+            qualified in K_MIGRATION_DESTRUCTIVE_CALLS
+            or _is_migration_nullable_false_without_default(node)
+        ):
+            checker.emit(
+                path,
+                node.lineno,
+                "UME-MIG001",
+                f"destructive or locking migration operation `{qualified}`; verify expand-migrate-contract and rollback",
+                lines,
+            )
 
     for function in (node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)):
-        for node in ast.walk(function):
+        for node in _walk_function_body(function):
             if isinstance(node, ast.Call) and _build_qualified_name(node.func) in K_BLOCKING_CALLS:
                 checker.emit(
                     path,
@@ -525,7 +939,9 @@ def _check_python(
                         "legacy SQLAlchemy `.query()` usage; use `select()`",
                         lines,
                     )
-                elif not _is_migration_path(path) and (qualified in legacy_names or qualified in legacy_qualified):
+                elif not migration_path and (
+                    qualified in legacy_names or qualified in legacy_qualified
+                ):
                     checker.emit(
                         path,
                         node.lineno,
@@ -533,14 +949,30 @@ def _check_python(
                         "legacy SQLAlchemy constructor; use the typed SQLAlchemy 2.x API",
                         lines,
                     )
+                elif (
+                    not migration_path
+                    and qualified in {"relationship", "orm.relationship", "sqlalchemy.orm.relationship"}
+                    and not _has_keyword(node, "lazy")
+                ):
+                    checker.emit(
+                        path,
+                        node.lineno,
+                        "UME-SA003",
+                        "SQLAlchemy `relationship()` omits explicit `lazy=`; set `lazy='raise'` and load per query",
+                        lines,
+                    )
 
     client = _parse_client_parts(path)
     if fastapi_evidence and client and client[1] == "manager.py":
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                transport_imported = any(alias.name.split(".", 1)[0] in K_TRANSPORT_MODULES for alias in node.names)
+                transport_imported = any(
+                    alias.name.split(".", 1)[0] in K_TRANSPORT_MODULES for alias in node.names
+                )
             elif isinstance(node, ast.ImportFrom):
-                transport_imported = bool(node.module and node.module.split(".", 1)[0] in K_TRANSPORT_MODULES)
+                transport_imported = bool(
+                    node.module and node.module.split(".", 1)[0] in K_TRANSPORT_MODULES
+                )
             else:
                 continue
             if transport_imported:
@@ -554,7 +986,9 @@ def _check_python(
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr in {"commit", "flush", "rollback"}:
+                if node.func.attr in {"commit", "flush", "rollback"} and _is_database_receiver(
+                    node.func.value
+                ):
                     checker.emit(
                         path,
                         node.lineno,
@@ -565,18 +999,19 @@ def _check_python(
 
     mutation_methods = {"add", "delete", "merge", "bulk_save_objects"}
     transaction_methods = {"commit", "flush", "rollback"}
-    database_roots = {"db", "database", "session", "unit_of_work", "uow"}
-    for function in (node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
-        if not fastapi_evidence or not any(_is_route_decorator(decorator) for decorator in function.decorator_list):
+    for function in (
+        node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ):
+        if not fastapi_evidence or not any(
+            _is_route_decorator(decorator) for decorator in function.decorator_list
+        ):
             continue
-        for node in ast.walk(function):
+        for node in _walk_function_body(function):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                is_transaction_call = node.func.attr in transaction_methods
-                is_entity_call = (
-                    node.func.attr in mutation_methods
-                    and _build_root_name(node.func.value) in database_roots
-                )
-                if is_transaction_call or is_entity_call:
+                if (
+                    node.func.attr in (transaction_methods | mutation_methods)
+                    and _is_database_receiver(node.func.value)
+                ):
                     checker.emit(
                         path,
                         node.lineno,
@@ -611,15 +1046,21 @@ def _check_python(
 def _is_python_test_path(path: str) -> bool:
     parts = Path(path).parts
     name = parts[-1] if parts else ""
-    return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py" or "tests" in parts
+    return (
+        name.startswith("test_")
+        or name.endswith("_test.py")
+        or name == "conftest.py"
+        or "tests" in parts
+    )
 
 
 def _is_zero_constant(node: ast.Call) -> bool:
     return bool(node.args) and isinstance(node.args[0], ast.Constant) and node.args[0].value == 0
 
 
-def _check_python_test_patterns(checker: Checker, path: str, tree: ast.AST, lines: list[str]) -> None:
-    """Flag test patterns that measure the machine or the implementation."""
+def _check_python_test_patterns(
+    checker: Checker, path: str, tree: ast.AST, lines: list[str]
+) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             qualified = _build_qualified_name(node.func)
@@ -653,101 +1094,76 @@ def _check_python_test_patterns(checker: Checker, path: str, tree: ast.AST, line
                 )
 
 
-def _blank_js_strings(line: str) -> str:
-    """Blank string and template contents so prose cannot read as a declaration.
-
-    A message string containing the words "past the type with a cast" otherwise
-    matches the `type <Name>` shape and reports `with` as a bad type name.
-    """
-    out: list[str] = []
-    quote: str | None = None
-    escaped = False
-    for char in line:
-        if quote is None:
-            out.append(char)
-            if char in "\"'`":
-                quote = char
-            continue
-        if escaped:
-            escaped = False
-            out.append(" ")
-            continue
-        if char == "\\":
-            escaped = True
-            out.append(" ")
-            continue
-        if char == quote:
-            quote = None
-            out.append(char)
-            continue
-        out.append(" ")
-    return "".join(out)
-
-
 def _is_class_assertion_scope(path: str) -> bool:
-    """Whether the class-assertion rule reaches a path.
-
-    A class string is only the unit under test where the recipe itself is the
-    subject: the design-system package's own tests. The exemption is the package
-    path, so a feature test cannot opt itself in by picking a filename.
-    """
     if not K_TEST_SOURCE.search(path):
         return False
     normalised = Path(path).as_posix()
     return not normalised.startswith(K_CLASS_ASSERTION_EXEMPT_DIRS)
 
 
-def _strip_js_comments(lines: list[str]) -> list[str]:
-    result: list[str] = []
-    in_block = False
-    for line in lines:
-        output = line
-        if in_block:
-            end = output.find("*/")
-            if end < 0:
-                result.append("")
-                continue
-            output = output[end + 2 :]
-            in_block = False
-        while "/*" in output:
-            start = output.find("/*")
-            end = output.find("*/", start + 2)
-            if end < 0:
-                output = output[:start]
-                in_block = True
-                break
-            output = output[:start] + output[end + 2 :]
-        output = re.sub(r"//.*$", "", output)
-        result.append(output)
-    return result
-
-
 def _check_javascript(checker: Checker, path: str, text: str, react_dependency: bool) -> None:
     original_lines = text.splitlines()
-    lines = _strip_js_comments(original_lines)
-
-    # Comments are stripped below, so the policy-suppression rule reads the originals.
-    for number, raw in enumerate(original_lines, 1):
-        if re.search(
-            r"eslint-disable[\w-]*\s+(?:[^\n]*,\s*)?(?:no-restricted-syntax|no-restricted-imports)\b",
-            raw,
-        ):
-            checker.emit(
-                path,
-                number,
-                "UME-DS002",
-                "project policy rule is switched off at the call site it would have caught",
-                original_lines,
-            )
+    comment_free_lines = mask_javascript(text, mask_strings=False).splitlines()
+    code_lines = mask_javascript(text, mask_strings=True).splitlines()
+    is_cli_script = bool(original_lines and original_lines[0].startswith("#!"))
 
     react_file_evidence = bool(
-        re.search(r"(?:from\s+|import\s+|require\(\s*)['\"]react(?:/[^'\"]*)?['\"]", text)
+        re.search(
+            r"(?:from\s+|import\s+|require\(\s*)['\"]react(?:/[^'\"]*)?['\"]",
+            "\n".join(comment_free_lines),
+        )
     )
     react_evidence = react_dependency or react_file_evidence
     class_assertion_scope = _is_class_assertion_scope(path)
     test_source = bool(K_TEST_SOURCE.search(path))
-    for number, line in enumerate(lines, 1):
-        if re.search(r"(?::\s*any\b|\bas\s+any\b|<\s*any\s*>|\bArray\s*<\s*any\s*>)", line):
+
+    for offset, comment in collect_javascript_comments(text):
+        line_number = text.count("\n", 0, offset) + 1
+        stripped = comment.strip()
+        if re.search(
+            r"eslint-disable[\w-]*\s+(?:[^\n]*,\s*)?(?:no-restricted-syntax|no-restricted-imports)\b",
+            stripped,
+        ):
+            checker.emit(
+                path,
+                line_number,
+                "UME-DS002",
+                "project policy rule is switched off at the call site it would have caught",
+                original_lines,
+            )
+            continue
+        if react_evidence and re.search(
+            r"eslint-disable[\w-]*\s+[^\n]*react-hooks/exhaustive-deps\b", stripped
+        ):
+            checker.emit(
+                path,
+                line_number,
+                "UME-REACT003",
+                "silencing `react-hooks/exhaustive-deps` hides stale-closure bugs; fix the effect dependencies",
+                original_lines,
+            )
+            continue
+        if K_JS_BARE_SUPPRESSION.match(stripped):
+            checker.emit(
+                path,
+                line_number,
+                "UME-SUP001",
+                "bare suppression disables checks without naming an explicit rule code",
+                original_lines,
+            )
+            continue
+        if K_JS_DIRECTIVE.match(stripped):
+            continue
+        checker.emit(
+            path,
+            line_number,
+            "UME-CMT001",
+            "code comments are prohibited; express intent in names, types, tests, or knowledge docs",
+            original_lines,
+        )
+
+    for number, (line, code) in enumerate(zip(comment_free_lines, code_lines), 1):
+        if re.search(r"(?::\s*any\b|\bas\s+any\b|<\s*any\s*>|\bArray\s*<\s*any\s*>)", code):
             checker.emit(
                 path,
                 number,
@@ -756,7 +1172,7 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
-        if re.search(r"(?<![=!])[A-Za-z_$][\w$]*!\s*(?=[.;,)\]:])", line):
+        if re.search(r"(?<![=!])[A-Za-z_$][\w$]*!\s*(?=[.;,)\]:\[(])", code):
             checker.emit(
                 path,
                 number,
@@ -765,7 +1181,18 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
-        if react_evidence and re.search(r"\b[A-Za-z_$][\w$]*\(\s*(?:await\s+)?use[A-Z][\w$]*\(", line):
+        if re.search(r"\bas\s+unknown\s+as\b", code):
+            checker.emit(
+                path,
+                number,
+                "UME-TS005",
+                "double assertion `as unknown as` bypasses the type system; narrow or validate the value",
+                original_lines,
+            )
+
+        if react_evidence and re.search(
+            r"\b[A-Za-z_$][\w$]*\(\s*(?:await\s+)?use[A-Z][\w$]*\(", code
+        ):
             checker.emit(
                 path,
                 number,
@@ -774,9 +1201,13 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
-        if react_evidence and not K_TEST_SOURCE.search(path) and re.search(
-            r"\bcreateContext\s*(?:<.*?>)?\s*\((?!\s*(?:null|undefined)\b|\s*\)|\s*$)",
-            _blank_js_strings(line),
+        if (
+            react_evidence
+            and not test_source
+            and re.search(
+                r"\bcreateContext\s*(?:<.*?>)?\s*\((?!\s*(?:null|undefined)\b|\s*\)|\s*$)",
+                code,
+            )
         ):
             checker.emit(
                 path,
@@ -786,11 +1217,25 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
-        secret = re.search(
-            r"\b(?:API_KEY|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|CLIENT_SECRET)\b\s*[:=]\s*(['\"])(.*?)\1",
-            line,
-            re.IGNORECASE,
-        )
+        if react_evidence and re.search(r"\bdangerouslySetInnerHTML\b", code):
+            checker.emit(
+                path,
+                number,
+                "UME-REACT003",
+                "`dangerouslySetInnerHTML` bypasses React XSS escaping; render structured JSX or sanitize at the boundary",
+                original_lines,
+            )
+
+        if not test_source and not is_cli_script and re.search(r"\b(?:debugger\b|console\.log\s*\()", code):
+            checker.emit(
+                path,
+                number,
+                "UME-DBG001",
+                "debug statement (`debugger` or `console.log`) left in source",
+                original_lines,
+            )
+
+        secret = K_JS_SECRET_ASSIGN.search(line)
         if secret and len(secret.group(2)) >= 6:
             checker.emit(
                 path,
@@ -799,8 +1244,6 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 "credential-like value is hard-coded in browser-delivered source",
                 original_lines,
             )
-
-        code = _blank_js_strings(line)
 
         if test_source and K_JS_SLEEP.search(code) and not K_JS_ZERO_TIMEOUT.search(code):
             checker.emit(
@@ -826,7 +1269,7 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 number,
                 "UME-DS004",
                 "class assertion pins the recipe, not the contract; assert the "
-                "`data-state`, the role, or the accessible name, and delete the "
+                "ARIA state, role, or accessible name, and delete the "
                 "assertion when nothing perceives the difference",
                 original_lines,
             )
@@ -845,7 +1288,7 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
             )
 
         arrow = re.search(
-            r"\b(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>",
+            r"\b(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:<[^>]+>\s*)?(?:\([^)]*\)(?:\s*:\s*[^=]+)?|[A-Za-z_$][\w$]*)\s*=>",
             code,
         )
         if arrow and "_" in arrow.group(1):
@@ -872,7 +1315,7 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
 
         closed_cast = re.search(
             r"\b(?:className|style)\s*=\s*\{.*?\bas\s+(?:any|never|unknown)\b",
-            line,
+            code,
         )
         if closed_cast:
             checker.emit(
@@ -883,22 +1326,25 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
-        declaration = re.search(r"\b(?:export\s+)?(?:class|interface|type)\s+([A-Za-z_$][\w$]*)", code)
-        if declaration and not K_PASCAL_CASE.fullmatch(declaration.group(1)):
-            checker.emit(
-                path,
-                number,
-                "UME-TS004",
-                f"type or class name `{declaration.group(1)}` is not PascalCase",
-                original_lines,
+        if not re.match(r"^\s*import\s+type\b", code):
+            declaration = re.search(
+                r"\b(?:export\s+)?(?:class|interface|type)\s+([A-Za-z_$][\w$]*)", code
             )
+            if declaration and not K_PASCAL_CASE.fullmatch(declaration.group(1)):
+                checker.emit(
+                    path,
+                    number,
+                    "UME-TS004",
+                    f"type or class name `{declaration.group(1)}` is not PascalCase",
+                    original_lines,
+                )
 
 
 def _parse_client_parts(path: str) -> tuple[str, str] | None:
     parts = Path(path).parts
     for index, part in enumerate(parts[:-2]):
         if part == "clients":
-            return str(Path(*parts[: index + 2])), parts[index + 2]
+            return Path(*parts[: index + 2]).as_posix(), parts[index + 2]
     return None
 
 
@@ -968,18 +1414,29 @@ def _get_relative_path(root: Path, path: Path) -> str:
     return path.resolve().relative_to(root).as_posix()
 
 
+def _is_skipped_path(parts: tuple[str, ...]) -> bool:
+    for index, part in enumerate(parts):
+        if part == "vendor" and index > 0 and parts[index - 1] == "clients":
+            continue
+        if part in K_SKIP_DIRS:
+            return True
+    return False
+
+
 def _collect_source_paths(root: Path, inputs: list[str]) -> list[tuple[str, Path]]:
     paths: list[tuple[str, Path]] = []
     seen: set[str] = set()
     for value in inputs:
-        candidate = (root / value).resolve() if not Path(value).is_absolute() else Path(value).resolve()
+        candidate = (
+            (root / value).resolve() if not Path(value).is_absolute() else Path(value).resolve()
+        )
         if not candidate.exists():
             continue
         candidates = candidate.rglob("*") if candidate.is_dir() else [candidate]
         for file in candidates:
             if not file.is_file() or file.suffix.lower() not in K_SOURCE_SUFFIXES:
                 continue
-            if any(part in K_SKIP_DIRS for part in file.relative_to(root).parts):
+            if _is_skipped_path(file.relative_to(root).parts):
                 continue
             relative = _get_relative_path(root, file)
             if relative not in seen:
@@ -988,98 +1445,57 @@ def _collect_source_paths(root: Path, inputs: list[str]) -> list[tuple[str, Path
     return paths
 
 
-def _has_python_import_in_sources(
-    source_paths: list[tuple[str, Path]],
-    module: str,
-) -> bool:
-    for relative, file in source_paths:
-        if file.suffix.lower() not in {".py", ".pyi"}:
-            continue
-        try:
-            tree = ast.parse(file.read_text(encoding="utf-8"), filename=relative)
-        except (UnicodeDecodeError, SyntaxError):
-            continue
-        if _has_python_module_import(tree, module):
+def _has_python_module_import(tree: ast.AST, module: str) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+            alias.name == module or alias.name.startswith(f"{module}.") for alias in node.names
+        ):
+            return True
+        if isinstance(node, ast.ImportFrom) and node.module and (
+            node.module == module or node.module.startswith(f"{module}.")
+        ):
             return True
     return False
 
 
-def _has_django_evidence(root: Path) -> bool:
-    if (root / "manage.py").exists():
-        return True
-    for pattern in ("pyproject.toml", "requirements*.txt", "setup.cfg", "setup.py"):
-        for file in root.glob(pattern):
-            try:
-                if "django" in file.read_text(encoding="utf-8").lower():
-                    return True
-            except UnicodeDecodeError:
-                continue
-    return False
+def _collect_repo_python_imports(source_paths: list[tuple[str, Path]]) -> set[str]:
+    modules: set[str] = set()
+    targets = {"django", "sqlalchemy", "fastapi"}
+    for relative, file in source_paths:
+        if file.suffix.lower() not in {".py", ".pyi"}:
+            continue
+        if modules == targets:
+            break
+        try:
+            tree = ast.parse(file.read_text(encoding="utf-8"), filename=relative)
+        except (OSError, UnicodeDecodeError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".", 1)[0]
+                    if top in targets:
+                        modules.add(top)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top = node.module.split(".", 1)[0]
+                if top in targets:
+                    modules.add(top)
+    return modules
 
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="source files or directories to inspect")
-    parser.add_argument("--root", default=".", help="repository root; defaults to the current directory")
-    parser.add_argument("--diff-stdin", action="store_true", help="read a unified diff from stdin and inspect changed lines only")
+    parser.add_argument(
+        "--root", default=".", help="repository root; defaults to the current directory"
+    )
+    parser.add_argument(
+        "--diff-stdin",
+        action="store_true",
+        help="read a unified diff from stdin and inspect changed lines only",
+    )
     parser.add_argument("--format", choices={"text", "json"}, default="text")
     return parser.parse_args()
-
-
-def main() -> int:  # noqa: UME-PY003 — CLI entrypoint follows parser helpers.
-    args = _parse_args()
-    root = Path(args.root).resolve()
-    changed_lines: dict[str, set[int]] | None = None
-    if args.diff_stdin:
-        changed_lines = _parse_diff(sys.stdin.read())
-        inputs = list(changed_lines)
-    else:
-        inputs = args.paths or ["."]
-
-    source_paths = _collect_source_paths(root, inputs)
-    checker = Checker(root, changed_lines)
-    all_source_paths = _collect_source_paths(root, ["."])
-    token_catalog = discover_tokens(all_source_paths)
-    existing = {relative for relative, _ in all_source_paths}
-    django_evidence = _has_django_evidence(root) or _has_python_import_in_sources(all_source_paths, "django")
-    sqlalchemy_dependency = _has_dependency_evidence(root, "sqlalchemy")
-    fastapi_dependency = _has_dependency_evidence(root, "fastapi")
-    react_dependency = _has_dependency_evidence(root, "react")
-    sqlalchemy_evidence = sqlalchemy_dependency or _has_python_import_in_sources(all_source_paths, "sqlalchemy")
-    fastapi_evidence = fastapi_dependency or _has_python_import_in_sources(all_source_paths, "fastapi")
-    for relative, file in source_paths:
-        try:
-            text = file.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        if is_generated_source(text):
-            continue
-        if file.suffix.lower() in {".py", ".pyi"}:
-            _check_python(
-                checker,
-                relative,
-                text,
-                django_evidence,
-                sqlalchemy_evidence,
-                fastapi_evidence,
-            )
-        elif file.suffix.lower() != ".css":
-            _check_javascript(checker, relative, text, react_dependency)
-
-        if file.suffix.lower() not in {".py", ".pyi"}:
-            for finding in check_design_tokens(relative, text, token_catalog):
-                checker.emit(relative, finding.line, finding.rule, finding.message, text.splitlines(), finding.related_lines)
-
-    _check_client_layout(checker, [relative for relative, _ in source_paths], existing, fastapi_evidence)
-    checker.findings.sort(key=lambda finding: (finding.path, finding.line, finding.rule))
-    if args.format == "json":
-        print(json.dumps([asdict(finding) for finding in checker.findings], indent=2))
-    elif checker.findings:
-        for finding in checker.findings:
-            print(f"{finding.rule} {finding.path}:{finding.line} — {finding.message}")
-    else:
-        print("No mechanical findings.")
-    return 1 if checker.findings else 0
 
 
 if __name__ == "__main__":

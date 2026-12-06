@@ -1,0 +1,5 @@
+interface:
+  display_name: "OpenSpec Archive Change"
+  short_description: "Archive a completed OpenSpec change after knowledge distillation."
+policy:
+  allow_implicit_invocation: false

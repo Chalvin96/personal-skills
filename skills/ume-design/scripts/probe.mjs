@@ -1,13 +1,28 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 function findPenpotUrl(node) {
   if (!node || typeof node !== 'object') return null;
+  if (node.mcpServers?.penpot?.url) return node.mcpServers.penpot.url;
   if (node.penpot?.url) return node.penpot.url;
   for (const value of Object.values(node)) {
     const url = findPenpotUrl(value);
     if (url) return url;
   }
   return null;
+}
+
+function resolvePenpotUrl() {
+  if (process.env.PENPOT_MCP_URL) return { url: process.env.PENPOT_MCP_URL };
+  const configPath = process.env.PENPOT_MCP_CONFIG || `${process.env.HOME}/.claude.json`;
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    const url = findPenpotUrl(parsed);
+    if (!url) return { error: `no penpot MCP server in ${configPath}` };
+    return { url };
+  } catch (error) {
+    return { error: `cannot read ${configPath}: ${error.message}` };
+  }
 }
 
 async function rpc(url, sessionId, body) {
@@ -21,41 +36,68 @@ async function rpc(url, sessionId, body) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(20000),
   });
-  const text = await response.text();
+  const text = (await response.text()).trimStart();
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${text.slice(0, 160)}`);
+  }
   const json = text.startsWith('{')
     ? text
-    : text.split('\n').filter((line) => line.startsWith('data:')).map((line) => line.slice(5)).pop();
-  return { sessionId: response.headers.get('mcp-session-id') ?? sessionId, message: json ? JSON.parse(json) : null };
+    : text
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trim())
+        .filter(Boolean)
+        .pop();
+  return {
+    sessionId: response.headers.get('mcp-session-id') ?? sessionId,
+    message: json ? JSON.parse(json) : null,
+  };
 }
 
 export async function probePenpot() {
-  const url = findPenpotUrl(JSON.parse(readFileSync(`${process.env.HOME}/.claude.json`, 'utf8')));
-  if (!url) return { ok: false, reason: 'no penpot MCP server in ~/.claude.json' };
+  const resolved = resolvePenpotUrl();
+  if (resolved.error) return { ok: false, configError: true, reason: resolved.error };
   try {
-    const init = await rpc(url, null, {
+    const init = await rpc(resolved.url, null, {
       jsonrpc: '2.0',
       id: 1,
       method: 'initialize',
-      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'penpot-probe', version: '1' } },
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'penpot-probe', version: '1' },
+      },
     });
-    await rpc(url, init.sessionId, { jsonrpc: '2.0', method: 'notifications/initialized' });
-    const call = await rpc(url, init.sessionId, {
+    await rpc(resolved.url, init.sessionId, { jsonrpc: '2.0', method: 'notifications/initialized' });
+    const call = await rpc(resolved.url, init.sessionId, {
       jsonrpc: '2.0',
       id: 2,
       method: 'tools/call',
       params: { name: 'execute_code', arguments: { code: 'return penpot.currentFile?.name ?? null;' } },
     });
-    const text = call.message?.result?.content?.map((part) => part.text).join(' ') ?? JSON.stringify(call.message?.error);
-    return call.message?.result && !call.message.result.isError && !text.includes('Tool execution failed')
-      ? { ok: true, reason: text }
-      : { ok: false, reason: text };
+    const text = (
+      call.message?.result?.content?.map((part) => part.text).join(' ') ??
+      JSON.stringify(call.message?.error) ??
+      ''
+    ).trim();
+    const ok =
+      Boolean(call.message?.result) &&
+      !call.message.result.isError &&
+      Boolean(text) &&
+      text !== 'null' &&
+      !text.includes('Tool execution failed');
+    return { ok, reason: text || 'no open file' };
   } catch (error) {
     return { ok: false, reason: error.cause?.code ?? error.message };
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isEntrypoint =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+
+if (isEntrypoint) {
   const result = await probePenpot();
   console.log(`${result.ok ? 'ok' : 'down'}: ${result.reason}`);
-  process.exit(result.ok ? 0 : 1);
+  process.exit(result.ok ? 0 : result.configError ? 2 : 1);
 }

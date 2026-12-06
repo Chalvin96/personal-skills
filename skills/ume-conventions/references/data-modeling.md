@@ -32,6 +32,15 @@ each be the place a mistake lands.
   the simple representation has actually failed; otherwise keep the shape
   ordinary and the change inside the task.
 
+## Data ownership
+
+- Place each fix where the fact is first known: the producer publishes the
+  fact as an explicit field, and the consumer maps published fields.
+- Consumer code that derives meaning from producer content (matching label
+  text, checking "all segments are X", or guessing a missing field) is a stop:
+  change the producer instead. Existing inference in the codebase is debt, not
+  precedent.
+
 ## Boundary validation
 
 - Validate untrusted input once, at the edge, with the repository's validator:

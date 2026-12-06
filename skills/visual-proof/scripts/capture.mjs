@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 
 const DEFAULT_WIDTHS = [320, 768, 1024, 1440];
 const DEFAULT_BUILD_COMMAND = 'pnpm build-storybook';
-const DEFAULT_APP_DIR = 'frontend';
+const DEFAULT_APP_DIR = '.';
 const BUILD_TIMEOUT = 20 * 60 * 1000;
 const CAPTURE_TIMEOUT = 45 * 1000;
 
@@ -26,15 +26,6 @@ export async function capture(options) {
   const worktrees = [];
   const servers = [];
   let browser;
-
-  await rm(join(outRoot, 'before'), { recursive: true, force: true });
-  await rm(join(outRoot, 'after'), { recursive: true, force: true });
-  await rm(join(outRoot, 'triptychs'), { recursive: true, force: true });
-  await rm(join(outRoot, 'stats.json'), { force: true });
-  await rm(join(outRoot, 'index.html'), { force: true });
-  await rm(join(outRoot, 'capture.json'), { force: true });
-  await mkdir(join(outRoot, 'before'), { recursive: true });
-  await mkdir(join(outRoot, 'after'), { recursive: true });
 
   try {
     const baseRef = options.base ?? await defaultBaseRef(projectRoot);
@@ -71,6 +62,14 @@ export async function capture(options) {
       fetchStoryIndex(headServer),
     ]);
     const stories = selectStories(storiesOption, headIndex, baseIndex);
+    await rm(join(outRoot, 'before'), { recursive: true, force: true });
+    await rm(join(outRoot, 'after'), { recursive: true, force: true });
+    await rm(join(outRoot, 'triptychs'), { recursive: true, force: true });
+    await rm(join(outRoot, 'stats.json'), { force: true });
+    await rm(join(outRoot, 'index.html'), { force: true });
+    await rm(join(outRoot, 'capture.json'), { force: true });
+    await mkdir(join(outRoot, 'before'), { recursive: true });
+    await mkdir(join(outRoot, 'after'), { recursive: true });
     browser = await chromium.launch({ headless: true });
     await captureBuild(browser, baseServer.url, stories, widths, join(outRoot, 'before'));
     await captureBuild(browser, headServer.url, stories, widths, join(outRoot, 'after'));
@@ -81,7 +80,7 @@ export async function capture(options) {
       widths,
       appDir,
       buildCommand,
-      env: options.env ?? {},
+      envKeys: Object.keys(options.env ?? {}).sort(),
     }, null, 2)}\n`);
     return { outRoot, stories, widths };
   } finally {
@@ -99,9 +98,12 @@ export function selectStories(selection, headIndex, baseIndex) {
   const baseStories = storyEntries(baseIndex);
   const baseIds = new Set(baseStories.map((story) => story.id));
   const headById = new Map(headStories.map((story) => [story.id, story]));
-  const requested = selection === 'all'
-    ? headStories.map((story) => story.id)
-    : String(selection).split(',').map((id) => id.trim()).filter(Boolean);
+  if (selection === 'all') {
+    const shared = headStories.filter((story) => baseIds.has(story.id));
+    if (shared.length === 0) throw new Error('no shared stories between base and head');
+    return shared;
+  }
+  const requested = String(selection).split(',').map((id) => id.trim()).filter(Boolean);
   if (requested.length === 0) throw new Error('no stories were requested');
   const missingHead = requested.filter((id) => !headById.has(id));
   if (missingHead.length) throw new Error(`stories missing from head index.json: ${missingHead.join(', ')}`);
@@ -196,9 +198,10 @@ function safeStoryId(id) {
 async function buildStorybook(treeRoot, appDir, buildCommand, env, outputDir) {
   const buildCwd = resolve(treeRoot, appDir);
   await mkdir(outputDir, { recursive: true });
-  const command = /(?:^|\s)(?:--output-dir|-o)(?:\s|=)/.test(buildCommand)
-    ? buildCommand
-    : `${buildCommand} --output-dir ${shellQuote(outputDir)}`;
+  if (/(?:^|\s)(?:--output-dir|-o)(?:\s|=)/.test(buildCommand)) {
+    throw new Error('--build-cmd must not pass --output-dir or -o; capture.mjs sets it');
+  }
+  const command = `${buildCommand} --output-dir ${shellQuote(outputDir)}`;
   await runProcess('sh', ['-lc', command], {
     cwd: buildCwd,
     env,
@@ -266,7 +269,12 @@ async function serveRequest(root, request, response) {
   if (details.isDirectory()) path = join(path, 'index.html');
   response.statusCode = 200;
   response.setHeader('Content-Type', contentType(extname(path)));
-  createReadStream(path).pipe(response);
+  const stream = createReadStream(path);
+  stream.on('error', (error) => {
+    if (!response.headersSent) response.statusCode = 500;
+    response.end(error.message);
+  });
+  stream.pipe(response);
 }
 
 function contentType(extension) {
@@ -411,7 +419,7 @@ function usage() {
   ].join(' ');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     const args = parseArgs(process.argv.slice(2));
     if (args.help) {

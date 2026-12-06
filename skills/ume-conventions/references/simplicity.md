@@ -1,7 +1,7 @@
 ---
 type: Coding Convention
 title: Simplicity and comments
-description: Prefer the smallest clear design and keep production comments rare.
+description: Prefer the smallest clear design and prohibit code comments in source files.
 tags: [coding-convention, simplicity, comments, ponytail]
 status: active
 ---
@@ -9,10 +9,6 @@ status: active
 # Simplicity
 
 Be a lazy senior developer: remove work that does not need to exist, but understand the full problem before simplifying it.
-
-Keep code terse and clear. Production comments are exceptional. A comment earns
-its place only when the code would otherwise be misleading and the reason is
-local, precise, and impossible to express with a name, type, test, or structure.
 
 ## Ponytail ladder
 
@@ -28,32 +24,15 @@ Stop at the first rung that solves the real problem:
 
 Deletion is preferred to addition. Reuse is preferred to a second name and a second implementation. Do not add an interface with one implementation, a factory for one product, configuration for a value that never changes, or scaffolding for a future need.
 
-## Comments and knowledge
+## Comments and suppressions
 
-Default to no explanatory comment in production code. A comment is not
-automatically acceptable just because it explains **why**. Keep one only for:
+Code comments are prohibited in source files (**Mechanical: `UME-CMT001`**).
 
-- public API documentation that defines a caller contract or generated documentation;
-- a concise local invariant or compatibility, security, accessibility, or
-  correctness constraint that cannot be expressed in code; or
-- an unavoidable local workaround whose failure mode is not otherwise visible.
-
-Comments that describe domain behavior, product decisions, architecture,
-operational policy, external-system behavior, thresholds, calibration, history,
-or tradeoffs belong in the repository's canonical `knowledge/` or decision
-records. Comments that narrate control flow, restate a function name, describe
-an obvious line, or record untracked future intent should be deleted. Improve
-the name, structure, test, or knowledge placement first.
-
-When a comment contains durable rationale, update or create the relevant
-knowledge concept instead of keeping the rationale beside the code. Do not add
-a code comment merely to point at knowledge; make the code and knowledge
-discoverable through their normal names and indexes.
-
-Keep public API documentation only when it defines a caller contract or
-generated documentation. Do not repeat the signature or implementation. Remove
-or update stale comments when behavior changes.
+- Express intent through clear names, types, structure, and tests — never inline or block comments.
+- Move durable rationale, product decisions, architecture, operational policy, external-system quirks, thresholds, or tradeoffs into the repository's canonical `knowledge/` or decision records. Do not leave comments pointing at `knowledge/`.
+- Keep public API docstrings only when they define a caller contract or generated documentation; never narrate implementation.
+- **Suppressions (`UME-SUP001`):** Only machine-required directives (shebangs, encoding headers, pragmas) and rule-coded suppressions (`# noqa: CODE`, `# type: ignore[code]`, `// eslint-disable-next-line rule`, `// @ts-expect-error reason`, `ume-ignore: UME-XXXX`) are allowed. Bare suppressions without an explicit rule code are findings. Keep suppressions narrow (one rule, one line) and remove them when the underlying issue is fixed.
 
 ## Safety boundary
 
-Never simplify away input validation at a trust boundary, error handling that prevents data loss, authorization, security controls, accessibility behavior, or a load-bearing domain boundary. Mark a deliberate shortcut with its known ceiling and upgrade path when the project accepts the tradeoff.
+Never simplify away input validation at a trust boundary, error handling that prevents data loss, authorization, security controls, accessibility behavior, or a load-bearing domain boundary. Mark a deliberate shortcut in the PR or decision record with its known ceiling and upgrade path when the project accepts the tradeoff.
