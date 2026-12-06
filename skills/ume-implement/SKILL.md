@@ -60,12 +60,14 @@ Before writing the final report:
 1. Run the Ume mechanical checker on the branch diff (`git diff --no-color -U0 <base>...HEAD | python <ume-conventions>/scripts/mechanical_check.py --root <repository> --diff-stdin`, plus any untracked files) and fix findings.
 2. Check `git status --short` and `git diff --stat <base>...HEAD`. If the diff spills outside the planned surface or exceeds ~400 non-test lines, pause and consider splitting via [ume-pr/references/split.md](../ume-pr/references/split.md).
 3. Apply the [proof gate](references/proof-gate.md).
+4. Capture visual proof for every task: before/after screenshots or a video of the changed behaviour, taken from base and final head per the proof gate's visual proof section.
 
 ## Final report
 
 - Changed behaviour and changed files;
 - Base and final head SHA;
 - Checks actually run (including the mechanical checker) with raw results; unrun/blocked checks with reasons;
+- Visual proof: the before/after captures or video, shown inline or linked by absolute path, with the scenario each one proves (or `visual proof: not applicable — <reason>` plus the runtime capture that replaces it);
 - Behaviour choices made (including inherited defaults and fallbacks);
 - Remaining gaps.
 
