@@ -14,9 +14,8 @@ not from the ticket.
 - **Which permission rules govern it?** The authorization each caller
   already passed must still hold on the new path.
 - **What proves each caller?** A real scenario per caller: pytest on the
-  backend, Vitest on frontend units, Playwright end to end, and a
-  [visual-proof](../../visual-proof/SKILL.md) triptych whenever the UI
-  changed. Proof on one caller says nothing about the rest.
+  backend, Vitest on frontend units, Playwright end to end, and and
+  before/after captures per the [proof gate](proof-gate.md#visual-proof). Proof on one caller says nothing about the rest.
 
 Several callers, or a new kind of persisted record: post the
 [change summary](change-summary.md) and wait for the reply before editing.

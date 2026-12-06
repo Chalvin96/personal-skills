@@ -44,7 +44,7 @@ When a feature has several entry points or introduces a new kind of persisted re
 | Regression path or TDD | `pstack tdd` if installed, else failing check → fix → green |
 | Runtime observation or drifted recipe | [Ume Verification](../ume-verification/SKILL.md) |
 | Local gate | `local-ci` if installed, else the repository's documented checks |
-| Visual evidence for UI changes | [visual-proof](../visual-proof/SKILL.md) |
+| Visual proof (every task; plan the scenario before editing) | [visual-proof](../visual-proof/SKILL.md), per the [proof gate](references/proof-gate.md#visual-proof) |
 | PR description, split, or publication | [Ume PR](../ume-pr/SKILL.md) (`gh-stack` for stacked layers) |
 
 ## Choices and blocks
@@ -59,13 +59,14 @@ Before writing the final report:
 
 1. Run the Ume mechanical checker on the branch diff (`git diff --no-color -U0 <base>...HEAD | python <ume-conventions>/scripts/mechanical_check.py --root <repository> --diff-stdin`, plus any untracked files) and fix findings.
 2. Check `git status --short` and `git diff --stat <base>...HEAD`. If the diff spills outside the planned surface or exceeds ~400 non-test lines, pause and consider splitting via [ume-pr/references/split.md](../ume-pr/references/split.md).
-3. Apply the [proof gate](references/proof-gate.md).
+3. Apply the [proof gate](references/proof-gate.md), including its [visual proof](references/proof-gate.md#visual-proof) from base and final head.
 
 ## Final report
 
 - Changed behaviour and changed files;
 - Base and final head SHA;
 - Checks actually run (including the mechanical checker) with raw results; unrun/blocked checks with reasons;
+- Visual proof, one of: before/after captures (screenshots, videos, or terminal/HTTP output) shown inline or linked by absolute path, with the scenario each proves; `visual proof: not applicable — <reason>` plus raw check output; or `visual proof: Pending|Failed|Skipped — <blocker>`;
 - Behaviour choices made (including inherited defaults and fallbacks);
 - Remaining gaps.
 
