@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
 
 const DEFAULT_WIDTHS = [320, 768, 1024, 1440];
 const DEFAULT_BUILD_COMMAND = 'pnpm build-storybook';
@@ -70,6 +69,7 @@ export async function capture(options) {
     await rm(join(outRoot, 'capture.json'), { force: true });
     await mkdir(join(outRoot, 'before'), { recursive: true });
     await mkdir(join(outRoot, 'after'), { recursive: true });
+    const { chromium } = await import('playwright');
     browser = await chromium.launch({ headless: true });
     await captureBuild(browser, baseServer.url, stories, widths, join(outRoot, 'before'));
     await captureBuild(browser, headServer.url, stories, widths, join(outRoot, 'after'));
