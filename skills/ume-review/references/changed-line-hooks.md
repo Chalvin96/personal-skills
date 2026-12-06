@@ -1,6 +1,6 @@
 # Changed-line hook findings
 
-Run `python <ume-review>/scripts/changed_line_hooks.py <base> --repo <repository>` (see script docstring/`--help` for worktree isolation, JSON schema, and exit codes `0`/`1`/`2`) **only** on trusted, committed, checked-out targets with `.pre-commit-config.yaml` at HEAD.
+Run `python <ume-review>/scripts/changed_line_hooks.py <base> --repo <repository>` (see script docstring/`--help` for worktree isolation, JSON output fields, and exit codes `0`/`1`/`2`) **only** on trusted, committed, checked-out targets with `.pre-commit-config.yaml` at HEAD.
 
 - Untrusted source/fork: `not run: untrusted source` (never run repo hooks).
 - No `.pre-commit-config.yaml` at HEAD: `not applicable: no pre-commit configuration` (do not invoke script).

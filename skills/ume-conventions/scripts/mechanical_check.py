@@ -148,7 +148,9 @@ K_JS_MAP_CALL = re.compile(r"\.map\s*\(")
 K_JS_HOOK_DECL = re.compile(
     r"\b(?:function\s+use[A-Z][\w$]*|(?:const|let|var)\s+use[A-Z][\w$]*\s*=)"
 )
-K_JS_NON_HOOK_DECL = re.compile(r"\b(?:function|class)\s+(?!use[A-Z][\w$]*\b)[A-Za-z_$][\w$]*")
+K_JS_NON_HOOK_DECL = re.compile(
+    r"^\s*(?:export\s+(?:default\s+)?)?(?:(?:async\s+)?function|class|const|let|var|if|for|while|switch|try|return|type|interface)\b"
+)
 K_SUBPROCESS_CALLS = {
     "subprocess.run",
     "subprocess.Popen",
@@ -156,8 +158,15 @@ K_SUBPROCESS_CALLS = {
     "subprocess.check_call",
     "subprocess.check_output",
 }
-K_SHELL_CALLS = {"os.system", "os.popen"}
+K_SHELL_CALLS = {
+    "os.system",
+    "os.popen",
+    "subprocess.getoutput",
+    "subprocess.getstatusoutput",
+    "asyncio.create_subprocess_shell",
+}
 K_WEAK_HASH_CALLS = {"hashlib.md5", "hashlib.sha1", "md5", "sha1"}
+K_WEAK_HASH_NAMES = {"md5", "sha1", "sha-1"}
 K_RULE_CATALOG: dict[str, str] = {
     "UME-CMT001": "Code comments in Python, JS/TS, or CSS source (exempt: shebangs, encoding cookies, rule-coded tool directives).",
     "UME-SUP001": "Bare tool suppression (# noqa, # type: ignore, // eslint-disable, // @ts-ignore, bare ume-ignore) without an explicit rule code.",
@@ -175,9 +184,9 @@ K_RULE_CATALOG: dict[str, str] = {
     "UME-SA002": "Legacy SQLAlchemy Column or declarative_base() outside migrations.",
     "UME-SA003": "SQLAlchemy relationship() missing explicit lazy= outside migrations.",
     "UME-FAPI001": "Database mutation/transaction calls directly inside a FastAPI route function.",
-    "UME-FAPI002": "clients/<vendor>/ folder missing api.py, manager.py, or config.py.",
-    "UME-FAPI003": "HTTP/SDK transport imports inside clients/<vendor>/manager.py.",
-    "UME-FAPI004": "Local DB transaction calls inside clients/<vendor>/manager.py.",
+    "UME-FAPI002": "`clients/<vendor>/` folder missing api.py, manager.py, or config.py.",
+    "UME-FAPI003": "HTTP/SDK transport imports inside `clients/<vendor>/manager.py`.",
+    "UME-FAPI004": "Local DB transaction calls inside `clients/<vendor>/manager.py`.",
     "UME-DJ001": "Direct Django settings-module imports (use django.conf.settings).",
     "UME-DJ002": "Django mark_safe, .raw(), .extra(), or interpolated .execute() SQL.",
     "UME-MIG001": "Destructive or locking migration operations (drop_table, drop_column, DeleteModel, RemoveField, alter_column nullable=False without server_default).",
@@ -186,8 +195,8 @@ K_RULE_CATALOG: dict[str, str] = {
     "UME-SEC002": "Hard-coded literal credentials assigned to Python credential-like names.",
     "UME-SEC003": "Hard-coded literal credentials in JS/TS source.",
     "UME-SEC004": "Known secret token or private-key prefixes in source.",
-    "UME-SEC005": "Shell injection sinks: subprocess.*(..., shell=True), os.system(), os.popen().",
-    "UME-SEC006": "Weak hash (hashlib.md5 / hashlib.sha1) without usedforsecurity=False.",
+    "UME-SEC005": "Shell injection sinks: subprocess run/Popen/call/check_call/check_output with truthy shell=, subprocess.getoutput/getstatusoutput, os.system/popen, asyncio.create_subprocess_shell.",
+    "UME-SEC006": "Weak hash (hashlib.md5, hashlib.sha1, hashlib.new('md5'|'sha1')) without usedforsecurity=False.",
     "UME-TS001": "Explicit TypeScript any.",
     "UME-TS002": "TypeScript non-null assertions (!).",
     "UME-TS003": "JS/TS function names containing underscores.",
@@ -197,7 +206,7 @@ K_RULE_CATALOG: dict[str, str] = {
     "UME-REACT002": "createContext with a usable non-nullish default outside tests/stories.",
     "UME-REACT003": "dangerouslySetInnerHTML or eslint-disable of react-hooks/exhaustive-deps.",
     "UME-REACT004": "Array-index React key (key={index}/key={idx}/key={i}) inside .map().",
-    "UME-REACT005": "Direct useContext(...) call outside a use* hook definition.",
+    "UME-REACT005": "Direct useContext(...) call outside a use* hook definition (tests/stories exempt).",
     "UME-DS001": "!-forced Tailwind utility inside a className.",
     "UME-DS002": "eslint-disable of no-restricted-syntax or no-restricted-imports.",
     "UME-DS003": "Cast (as any/never/unknown) inside a JSX className or style prop.",
@@ -976,7 +985,7 @@ def _check_python(
             and any(
                 kw.arg == "shell"
                 and isinstance(kw.value, ast.Constant)
-                and kw.value.value is True
+                and bool(kw.value.value)
                 for kw in node.keywords
             )
         ):
@@ -987,10 +996,9 @@ def _check_python(
                 f"shell execution sink `{qualified}` enables command injection; pass an argv list without `shell=True`",
                 lines,
             )
-        if qualified in K_WEAK_HASH_CALLS and not any(
+        if _is_weak_hash_call(qualified, node) and not any(
             kw.arg == "usedforsecurity"
-            and isinstance(kw.value, ast.Constant)
-            and kw.value.value is False
+            and not (isinstance(kw.value, ast.Constant) and kw.value.value is True)
             for kw in node.keywords
         ):
             checker.emit(
@@ -1041,7 +1049,11 @@ def _check_python(
 
     for function in (node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)):
         for node in _walk_function_body(function):
-            if isinstance(node, ast.Call) and _build_qualified_name(node.func) in K_BLOCKING_CALLS:
+            if (
+                isinstance(node, ast.Call)
+                and _resolve_qualified_name(_build_qualified_name(node.func), import_aliases)
+                in K_BLOCKING_CALLS
+            ):
                 checker.emit(
                     path,
                     node.lineno,
@@ -1184,9 +1196,10 @@ def _is_zero_constant(node: ast.Call) -> bool:
 def _check_python_test_patterns(
     checker: Checker, path: str, tree: ast.AST, lines: list[str]
 ) -> None:
+    import_aliases = _collect_python_import_aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            qualified = _build_qualified_name(node.func)
+            qualified = _resolve_qualified_name(_build_qualified_name(node.func), import_aliases)
             if qualified in K_SLEEP_CALLS and not _is_zero_constant(node):
                 checker.emit(
                     path,
@@ -1352,7 +1365,7 @@ def _check_javascript(checker: Checker, path: str, text: str, react_dependency: 
                 original_lines,
             )
 
-        if react_evidence and number in map_lines and re.search(r"\bkey\s*=\s*\{\s*(?:index|idx|i)\s*\}", code):
+        if react_evidence and number in map_lines and re.search(r"(?<![\w-])key\s*=\s*\{\s*(?:index|idx|i)\s*\}", code):
             checker.emit(
                 path,
                 number,
@@ -1658,6 +1671,24 @@ def _resolve_qualified_name(qualified: str, aliases: dict[str, str]) -> str:
     return f"{target}.{tail}" if sep else target
 
 
+def _is_weak_hash_call(qualified: str, node: ast.Call) -> bool:
+    if qualified in K_WEAK_HASH_CALLS:
+        return True
+    if qualified != "hashlib.new":
+        return False
+    name_arg: ast.expr | None = node.args[0] if node.args else None
+    if name_arg is None:
+        for kw in node.keywords:
+            if kw.arg == "name":
+                name_arg = kw.value
+                break
+    return (
+        isinstance(name_arg, ast.Constant)
+        and isinstance(name_arg.value, str)
+        and name_arg.value.lower() in K_WEAK_HASH_NAMES
+    )
+
+
 def _is_naive_datetime_now(node: ast.Call) -> bool:
     if node.args:
         first = node.args[0]
@@ -1697,9 +1728,9 @@ def _find_js_hook_lines(code_lines: list[str]) -> set[int]:
     pending_base_depth: int | None = None
     for number, code in enumerate(code_lines, 1):
         stripped = code.strip()
-        if pending_base_depth is not None and K_JS_NON_HOOK_DECL.search(code):
-            pending_base_depth = None
         is_hook_decl = bool(K_JS_HOOK_DECL.search(code))
+        if pending_base_depth is not None and not is_hook_decl and K_JS_NON_HOOK_DECL.search(code):
+            pending_base_depth = None
         base_depth = brace_depth
         if is_hook_decl:
             pending_base_depth = base_depth

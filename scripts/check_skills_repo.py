@@ -218,7 +218,8 @@ def _check_self_mechanical(root: Path, errors: list[str]) -> None:
         check=False,
     )
     if result.returncode != 0:
-        errors.append(f"mechanical_check.py --root . failed:\n{result.stdout.strip()}")
+        details = "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part)
+        errors.append(f"mechanical_check.py --root . failed:\n{details}")
 
 
 def _check_mechanical_rule_parity(root: Path, errors: list[str]) -> None:

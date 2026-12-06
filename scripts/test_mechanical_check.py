@@ -676,6 +676,14 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
             "UME-REACT004",
             self.rules("const panel = <Panel key={index} />;\n", "src/A.tsx", extras=react_pkg),
         )
+        self.assertNotIn(
+            "UME-REACT004",
+            self.rules("const list = items.map((x, index) => <li key={x.id} data-key={index}>{x}</li>);\n", "src/A.tsx", extras=react_pkg),
+        )
+        self.assertIn(
+            "UME-REACT004",
+            self.rules("<p>Don't reorder</p>\nconst list = items.map((x, index) => <li key={index}>{x}</li>);\n", "src/A.tsx", extras=react_pkg),
+        )
         self.assertIn(
             "UME-REACT005",
             self.rules("function Card() {\n  const v = useContext(ThemeContext);\n  return <div>{v}</div>;\n}\n", "src/A.tsx", extras=react_pkg),
@@ -684,6 +692,22 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
             "UME-REACT005",
             self.rules(
                 "function useTheme() {\n  return useContext(ThemeContext);\n}\nfunction Card() {\n  return <div>{useContext(ThemeContext)}</div>;\n}\n",
+                "src/A.tsx",
+                extras=react_pkg,
+            ),
+        )
+        self.assertIn(
+            "UME-REACT005",
+            self.rules(
+                "const useTheme = () => useContext(ThemeContext)\nconst Card = () => useContext(ThemeContext)\n",
+                "src/A.tsx",
+                extras=react_pkg,
+            ),
+        )
+        self.assertIn(
+            "UME-REACT005",
+            self.rules(
+                "function Banner() { return <p>It's fine</p>; }\nfunction Card() { return <div>{useContext(ThemeContext)}</div>; }\n",
                 "src/A.tsx",
                 extras=react_pkg,
             ),
@@ -699,9 +723,17 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
         self.assertNotIn("UME-PY009", self.rules("from datetime import datetime as dt, timezone\n\nx = dt.now(timezone.utc)\n"))
         self.assertIn("UME-SEC005", self.rules("from os import system\n\nsystem('ls')\n"))
         self.assertIn("UME-SEC005", self.rules("from subprocess import run\n\nrun('ls', shell=True)\n"))
+        self.assertIn("UME-SEC005", self.rules("import subprocess\n\nsubprocess.run('ls', shell=1)\n"))
+        self.assertIn("UME-SEC005", self.rules("import subprocess\n\nsubprocess.getoutput('ls')\n"))
+        self.assertIn("UME-SEC005", self.rules("import asyncio\n\nasyncio.create_subprocess_shell('ls')\n"))
         self.assertNotIn("UME-SEC005", self.rules("from subprocess import run\n\nrun(['ls'])\n"))
         self.assertIn("UME-SEC006", self.rules("from hashlib import md5 as digest\n\ndigest(b'x')\n"))
+        self.assertIn("UME-SEC006", self.rules("from hashlib import new as hf_new\n\nhf_new('sha1')\n"))
         self.assertNotIn("UME-SEC006", self.rules("from hashlib import md5 as digest\n\ndigest(b'x', usedforsecurity=False)\n"))
+        self.assertNotIn("UME-SEC006", self.rules("import hashlib\n\nhashlib.md5(b'x', usedforsecurity=flag)\n"))
+        self.assertNotIn("UME-SEC006", self.rules("import hashlib\n\nhashlib.new('sha256')\n"))
+        self.assertIn("UME-PY005", self.rules("from subprocess import run\n\nasync def f():\n    run(['ls'])\n"))
+        self.assertIn("UME-TEST001", self.rules("from time import sleep\n\ndef test_x():\n    sleep(1)\n", "tests/test_x.py"))
 
         rules_out = subprocess.run(
             [sys.executable, str(K_CHECKER), "--list-rules"],

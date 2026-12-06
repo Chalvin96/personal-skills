@@ -208,6 +208,39 @@ def _read_javascript_regex(
     return start + 1
 
 
+K_JS_STRING_PREFIX_KEYWORDS = frozenset(
+    {
+        "await",
+        "case",
+        "delete",
+        "else",
+        "export",
+        "from",
+        "import",
+        "in",
+        "new",
+        "of",
+        "return",
+        "throw",
+        "typeof",
+        "void",
+        "yield",
+    }
+)
+
+
+def _is_jsx_apostrophe(text: str, index: int) -> bool:
+    if text[index] != "'" or index == 0:
+        return False
+    prev = text[index - 1]
+    if not (prev.isalnum() or prev == "_"):
+        return False
+    start = index - 1
+    while start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"):
+        start -= 1
+    return text[start:index] not in K_JS_STRING_PREFIX_KEYWORDS
+
+
 def _scan_javascript(
     text: str, *, mask_strings: bool
 ) -> tuple[list[tuple[int, str]], list[tuple[int, str]], str]:
@@ -222,7 +255,7 @@ def _scan_javascript(
             index = next_index
         elif text[index] == "/" and _is_regex_position(out):
             index = _read_javascript_regex(text, index, out, mask_strings=mask_strings)
-        elif text[index] in "\"'`":
+        elif text[index] in "\"'`" and not _is_jsx_apostrophe(text, index):
             index = _read_javascript_string(
                 text, index, strings, comments, out, mask_strings=mask_strings
             )

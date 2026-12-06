@@ -4,11 +4,11 @@ Browser companion for visual UI decisions (mockups, layouts, diagrams, side-by-s
 
 ## Design-system contract
 
-Read the target repo's canonical design-system knowledge first and verify it against its token files and UI components. Write a disposable `screen_dir/design-system.css` adapter (never committed) using those tokens and patterns; bundled frame styles (`scripts/frame-template.html`) are fallback only.
+Read the target repo's canonical design-system knowledge first and verify it against its token files and UI components (if the repository has no design system, state that before showing a wireframe). Write a disposable `screen_dir/design-system.css` adapter (never committed) using those tokens and patterns; bundled frame styles (`scripts/frame-template.html`) are fallback only.
 
 ## Session lifecycle
 
-Run `<skill>/scripts/start-server.sh --project-dir <repo> --open` (add `--foreground` on environments that reap detached processes, or `--host 0.0.0.0 --allow-insecure-remote --url-host <host>` for remote setups; see `start-server.sh` for all flags).
+Run `<skill>/scripts/start-server.sh --project-dir <repo> --open` (add `--foreground` on environments that reap detached processes; for remote access, prefer SSH port forwarding or a TLS reverse proxy over `--host 0.0.0.0 --allow-insecure-remote --url-host <host>`; see `start-server.sh` for all flags).
 
 1. Save `url`, `screen_dir`, and `state_dir` from stdout JSON (or `$STATE_DIR/server-info`). Always share the **complete** `url` including `?key=…`.
 2. Before pushing each screen, confirm `$STATE_DIR/server-info` exists and `$STATE_DIR/server-stopped` does not; if stopped, restart with the same `--project-dir` to reuse the port.
