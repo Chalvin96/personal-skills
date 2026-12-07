@@ -25,13 +25,14 @@ Follow [Ume Conventions](../ume-conventions/SKILL.md) on every edit and apply th
 | Same behavior, different structure | [refactor](references/refactor.md) |
 | Measured slowness | [performance](references/performance.md) |
 
-When a feature has several entry points or introduces a new kind of persisted record, stop at the [change summary](references/change-summary.md) checkpoint before editing.
+When a feature has several entry points or introduces a new kind of persisted record, stop at the [change summary](references/change-summary.md) checkpoint before editing (skip it when the brief fixes the scope or you cannot ask).
 
 ## Delegation discipline
 
 - Send implementation to the delegate named by the user's rules rather than spawning duplicate copies on the session's top-tier model.
 - A delegate brief states the problem, evidence, constraints, and placement decision (citing files/lines only after deciding placement).
 - If the configured delegate is unavailable or out of quota, stop that step and report it (or use the next user-named delegate); restart from the brief rather than an unchecked partial result.
+- Every required check (from the brief, `AGENTS.md`, or the proof gate) must run and pass. When a sub-agent leaves a check unrun or reports it could not run, run it yourself after allowed local setup and fix any failure, or record the raw blocker, before reporting.
 
 ## Route
 
@@ -51,14 +52,16 @@ When a feature has several entry points or introduces a new kind of persisted re
 
 Record every unsettled behaviour choice — including inherited defaults and failure fallbacks — in the final report and PR Solution. Interrupt only when the answer changes the requested contract or locks in an expensive-to-undo decision.
 
-When proof is blocked, state the exact blocker, ask one direct question naming the missing input, and continue independent work. Installing dependencies, starting services, and preparing data need human approval.
+For local setup and proof, including a temporary base worktree for before/after capture, go ahead without asking: install declared project-local dependencies (`uv sync`, `pnpm install`), start the app and repo-defined backing services on local ports, and create isolated test data. Stop services you started before reporting. Still ask first before actions with host or external impact: global or system installs, `sudo`, new dependencies, paid or external API calls the brief does not authorize, and writes to shared or existing non-test data.
+
+When proof is blocked, state the exact blocker, ask one direct question naming the missing input, and continue independent work. An agent that cannot ask skips ask-first actions, runs every allowed step, and reports each remaining gap.
 
 ## Mechanical self-gate and proof
 
 Before writing the final report:
 
 1. Run the Ume mechanical checker on the branch diff (`git diff --no-color -U0 <base>...HEAD | python <ume-conventions>/scripts/mechanical_check.py --root <repository> --diff-stdin`, plus any untracked files) and fix findings.
-2. Check `git status --short` and `git diff --stat <base>...HEAD`. If the diff spills outside the planned surface or exceeds ~400 non-test lines, pause and consider splitting via [ume-pr/references/split.md](../ume-pr/references/split.md).
+2. Check `git status --short` and `git diff --stat <base>...HEAD`. Remove edits outside the requested surface. Deliver the full requested scope; never cut it to stay under ~400 non-test lines. If the requested diff exceeds that, leave the commits intact and propose a split in the final report via [ume-pr/references/split.md](../ume-pr/references/split.md).
 3. Apply the [proof gate](references/proof-gate.md), including its [visual proof](references/proof-gate.md#visual-proof) from base and final head.
 
 ## Final report
