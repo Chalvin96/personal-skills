@@ -1,7 +1,6 @@
 ---
 name: ume-pr
 description: Draft and publish pull-request descriptions from the full commit range with labeled proof and local-first evidence; update existing PRs without clobbering human edits; split changes or squash-merge PRs on request. Use when the user asks to write, publish, update, or merge a PR.
-disable-model-invocation: true
 ---
 
 # Ume PR

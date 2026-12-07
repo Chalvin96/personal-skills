@@ -98,7 +98,7 @@ Add to `~/.claude/settings.json`:
 | `visual-proof` | Automatic | Node, Playwright | Capture and diff real-app or Storybook UI changes and serve a local review page. |
 | `ume-implement` | Automatic | git, pstack optional | Execute scoped features, bug fixes, refactors, and performance changes in a worktree with mechanical self-gates and per-kind proof. |
 | `ume-handover` | Automatic | None | Carry work to another session, place, or receiver with a durable brief and explicit evidence. |
-| `ume-pr` | Explicit command | `gh` to publish, pstack optional | Draft and publish PR descriptions with labeled proof; update safely; split or squash-merge on request. |
+| `ume-pr` | Automatic | `gh` to publish, pstack optional | Draft and publish PR descriptions with labeled proof; update safely; split or squash-merge on request. |
 | `ume-verification` | Automatic | pstack optional | Create and maintain runtime verification recipes in the target repo's knowledge area with Draft/Verified status. |
 | `ume-design` | Automatic | Node, Playwright, Penpot MCP | Route repository UI design work to self-hosted Penpot with keepalive preflight. |
 | `ume-skill-authoring` | Explicit command | Python 3, pytest, Node | Change or add skills in this repository behind a confirmed five-line brief and hygiene validation. |
