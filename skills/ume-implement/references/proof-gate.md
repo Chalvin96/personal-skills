@@ -38,7 +38,8 @@ proves neither correctness nor quality.
 Only a change with nothing to run (docs, comments, type-only edits) may state
 `visual proof: not applicable — <reason>`, followed by the raw output of the
 checks that ran. When capture is blocked by environment, credentials, or setup
-that still needs approval, never use `not applicable`: label the gap
+that needs approval under the SKILL.md limits (local installs and a local app
+run need none), never use `not applicable`: label the gap
 `Pending`, `Failed`, or `Skipped` as below. Never omit the line.
 
 Use [ume-verification](../../ume-verification/SKILL.md) for reusable runtime

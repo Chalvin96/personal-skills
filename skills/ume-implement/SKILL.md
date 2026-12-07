@@ -32,6 +32,7 @@ When a feature has several entry points or introduces a new kind of persisted re
 - Send implementation to the delegate named by the user's rules rather than spawning duplicate copies on the session's top-tier model.
 - A delegate brief states the problem, evidence, constraints, and placement decision (citing files/lines only after deciding placement).
 - If the configured delegate is unavailable or out of quota, stop that step and report it (or use the next user-named delegate); restart from the brief rather than an unchecked partial result.
+- A check named in the brief is not done until it runs. When a sub-agent reports a check as "could not run", run it yourself before reporting.
 
 ## Route
 
@@ -51,14 +52,16 @@ When a feature has several entry points or introduces a new kind of persisted re
 
 Record every unsettled behaviour choice — including inherited defaults and failure fallbacks — in the final report and PR Solution. Interrupt only when the answer changes the requested contract or locks in an expensive-to-undo decision.
 
-When proof is blocked, state the exact blocker, ask one direct question naming the missing input, and continue independent work. Installing dependencies, starting services, and preparing data need human approval.
+Inside the task worktree, go ahead without asking: install project-local dependencies (`uv sync`, `pnpm install`), start the app on a local port, and create fresh test data. Ask first only for actions outside the worktree or with cost: global or system installs, `sudo`, paid or external API calls the brief does not authorize, and writes to shared data.
+
+When proof is blocked, state the exact blocker, ask one direct question naming the missing input, and continue independent work. An agent that cannot ask runs every step the rules above allow before it reports a gap.
 
 ## Mechanical self-gate and proof
 
 Before writing the final report:
 
 1. Run the Ume mechanical checker on the branch diff (`git diff --no-color -U0 <base>...HEAD | python <ume-conventions>/scripts/mechanical_check.py --root <repository> --diff-stdin`, plus any untracked files) and fix findings.
-2. Check `git status --short` and `git diff --stat <base>...HEAD`. If the diff spills outside the planned surface or exceeds ~400 non-test lines, pause and consider splitting via [ume-pr/references/split.md](../ume-pr/references/split.md).
+2. Check `git status --short` and `git diff --stat <base>...HEAD`. If the diff spills outside the planned surface or exceeds ~400 non-test lines, pause and consider splitting via [ume-pr/references/split.md](../ume-pr/references/split.md). When the brief fixes the scope (a spec cycle or ticket), deliver all of it and propose the split in the final report; never drop requested scope to stay under the size.
 3. Apply the [proof gate](references/proof-gate.md), including its [visual proof](references/proof-gate.md#visual-proof) from base and final head.
 
 ## Final report
