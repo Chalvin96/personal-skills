@@ -29,7 +29,8 @@ When a feature has several entry points or introduces a new kind of persisted re
 
 ## Delegation discipline
 
-- Send implementation to the delegate named by the user's rules rather than spawning duplicate copies on the session's top-tier model.
+- When orchestrating, send implementation to the delegate named by the user's rules rather than spawning duplicate copies on the session's top-tier model.
+- When this session is itself a delegate or sub-agent (sent by another agent, briefed as a delegate or sub-agent, or told by user or `AGENTS.md` rules to write code inline), do not spawn code-writing subagents: own the diff and finish every required check yourself. Read-only lookups (`ume-source-reader`) stay allowed.
 - A delegate brief states the problem, evidence, constraints, and placement decision (citing files/lines only after deciding placement).
 - If the configured delegate is unavailable or out of quota, stop that step and report it (or use the next user-named delegate); restart from the brief rather than an unchecked partial result.
 - Every required check (from the brief, `AGENTS.md`, or the proof gate) must run and pass. When a sub-agent leaves a check unrun or reports it could not run, run it yourself after allowed local setup and fix any failure, or record the raw blocker, before reporting.
