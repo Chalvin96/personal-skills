@@ -12,9 +12,7 @@ function findPenpotUrl(node) {
   return null;
 }
 
-function resolvePenpotUrl() {
-  if (process.env.PENPOT_MCP_URL) return { url: process.env.PENPOT_MCP_URL };
-  const configPath = process.env.PENPOT_MCP_CONFIG || `${process.env.HOME}/.claude.json`;
+function readPenpotUrlFromConfig(configPath) {
   try {
     const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
     const url = findPenpotUrl(parsed);
@@ -23,6 +21,22 @@ function resolvePenpotUrl() {
   } catch (error) {
     return { error: `cannot read ${configPath}: ${error.message}` };
   }
+}
+
+export function resolvePenpotUrl(env = process.env) {
+  if (env.PENPOT_MCP_URL) return { url: env.PENPOT_MCP_URL };
+  if (env.PENPOT_MCP_CONFIG) return readPenpotUrlFromConfig(env.PENPOT_MCP_CONFIG);
+  const candidates = [
+    `${env.HOME}/.claude.json`,
+    `${env.HOME}/.gemini/config/mcp_config.json`,
+  ];
+  const errors = [];
+  for (const configPath of candidates) {
+    const result = readPenpotUrlFromConfig(configPath);
+    if (result.url) return result;
+    errors.push(result.error);
+  }
+  return { error: errors.join('; ') };
 }
 
 async function rpc(url, sessionId, body) {
