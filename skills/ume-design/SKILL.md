@@ -16,7 +16,7 @@ Read hosts, URLs, and credential paths from the environment (exported in `~/.bas
 | `PENPOT_URL` | Penpot UI base URL |
 | `PENPOT_AGENT_ENV` | Path to agent credentials file (`PENPOT_EMAIL`, `PENPOT_PASSWORD`) |
 | `PENPOT_FLYT_FILE` | Workspace URL of Flyt's Design System file |
-| `PENPOT_MCP_URL` (optional) | Override MCP URL (defaults to `penpot` entry in `PENPOT_MCP_CONFIG`, `~/.claude.json`, or `~/.gemini/config/mcp_config.json`) |
+| `PENPOT_MCP_URL` (optional) | Override MCP URL (defaults to `PENPOT_MCP_CONFIG` or the `penpot` entry across standard MCP client configs: `~/.claude.json`, `~/.codex/config.toml`, `~/.gemini/config/mcp_config.json`, `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json`, `~/.cursor/mcp.json`) |
 | `PENPOT_FILE_TITLE` (optional) | Expected page title prefix for keepalive health check |
 
 Once per machine, install Playwright in the script folder: `npm ci --prefix <skill>/scripts`. Keepalive pid and log live in `${XDG_STATE_HOME:-$HOME/.local/state}/penpot-bot/`. Never print, log, commit, or screenshot credentials or MCP tokens.

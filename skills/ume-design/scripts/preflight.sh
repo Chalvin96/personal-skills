@@ -19,14 +19,31 @@ load_penpot_rc() {
     elif [[ "$raw" == \'*\' && "$raw" == *\' ]]; then
       raw="${raw:1:${#raw}-2}"
     fi
+    raw="${raw//\$\{HOME\}/$HOME}"
     raw="${raw//\$HOME/$HOME}"
     raw="${raw/#\~/$HOME}"
     export "$name=$raw"
   done < <(grep -E '^export PENPOT_[A-Z0-9_]+=' "$rc_file" 2>/dev/null || true)
 }
 
+expand_penpot_refs() {
+  local target ref value
+  for target in PENPOT_URL PENPOT_FLYT_FILE PENPOT_AGENT_ENV PENPOT_MCP_URL PENPOT_MCP_CONFIG PENPOT_FILE_TITLE; do
+    value="${!target:-}"
+    [ -n "$value" ] || continue
+    for ref in PENPOT_URL PENPOT_FLYT_FILE PENPOT_AGENT_ENV PENPOT_MCP_URL PENPOT_MCP_CONFIG PENPOT_FILE_TITLE; do
+      [ "$ref" != "$target" ] || continue
+      [ -n "${!ref:-}" ] || continue
+      value="${value//\$\{$ref\}/${!ref}}"
+      value="${value//\$$ref/${!ref}}"
+    done
+    export "$target=$value"
+  done
+}
+
 load_penpot_rc "$HOME/.bashrc"
 load_penpot_rc "$HOME/.zshrc"
+expand_penpot_refs
 
 for name in PENPOT_URL PENPOT_FLYT_FILE PENPOT_AGENT_ENV; do
   if [ -z "${!name:-}" ]; then
