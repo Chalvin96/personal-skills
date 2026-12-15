@@ -1,8 +1,9 @@
 # Contract & State
 
 Use this check only when changed code modifies a public contract, persistent or
-shared state, a transaction boundary, or an external effect. Trace callers and
-callees one level outward. Skip private and pure helpers.
+shared state (including per-caller resources merged into one), a transaction
+boundary, or an external effect. Trace callers and callees one level outward.
+Skip private and pure helpers.
 
 Record these four answers in the review notes:
 
@@ -20,11 +21,13 @@ When durable state is written before later fallible work, require a targeted
 failure test. Force the later work to fail and assert that the surviving state
 is safe or that the documented recovery occurs.
 
-For retries, background work, cancellation, or external resources, apply
+For retries, background work, cancellation, external resources, shared state,
+or caught failures, apply
 [reliability.md](../../ume-conventions/references/reliability.md) and include
 repeated calls, overlapping calls, cancellation, cleanup, and recovery in the
-failure question. For shared state, identify the resource, competing paths,
-plausible interleaving, and synchronization or serialization point.
+failure question. For shared state, list every path that can run at the same
+time and name the serialization point that spans all of them, or report the
+race.
 
 Treat multiple writes as one operation only when they produce one atomic domain
 outcome with one failure and recovery policy. Report a finding when a caller can

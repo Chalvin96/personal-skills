@@ -18,7 +18,7 @@ import tokenize
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Iterator
 
 from design_tokens import (
     check_design_tokens,
@@ -111,6 +111,42 @@ K_DATABASE_ROOTS = {"db", "database", "session", "unit_of_work", "uow"}
 K_TYPE_VAR_CONSTRUCTORS = {"TypeVar", "ParamSpec", "TypeVarTuple", "typing.TypeVar", "typing.ParamSpec", "typing.TypeVarTuple"}
 K_BOOLEAN_BAD_PREFIX = re.compile(r"^_?(?:should|can|supports|needs)_[a-z0-9_]+$")
 K_PYTHON_DEBUG_CALLS = {"breakpoint", "pdb.set_trace", "ipdb.set_trace"}
+K_ABSENCE_EXCEPTION_NAMES = frozenset(
+    {
+        "AttributeError",
+        "CancelledError",
+        "Empty",
+        "FileNotFoundError",
+        "IndexError",
+        "KeyError",
+        "LookupError",
+        "NoResultFound",
+        "NotADirectoryError",
+        "OSError",
+        "ProcessLookupError",
+        "StopAsyncIteration",
+        "StopIteration",
+        "SyntaxError",
+        "TypeError",
+        "UnicodeDecodeError",
+        "ValidationError",
+        "ValueError",
+        "YAMLError",
+    }
+)
+K_ABSENCE_EXCEPTION_SUFFIXES = (
+    "DecodeError",
+    "DoesNotExist",
+    "LookupError",
+    "Missing",
+    "MissingError",
+    "NotFound",
+    "NotFoundError",
+    "ParseError",
+)
+K_ABSENCE_EXCEPTION_PREFIXES = ("NoSuch",)
+K_EMPTY_CONSTRUCTOR_CALLS = frozenset({"dict", "frozenset", "list", "set", "tuple"})
+K_EXIT_CALLS = frozenset({"exit", "sys.exit"})
 K_PY_ENCODING = re.compile(r"^#\s*.*coding[:=]\s*[-\w.]+")
 K_PY_DIRECTIVE = re.compile(
     r"^#\s*(?:(?:ruff:\s*)?noqa:\s*[A-Za-z0-9_,-]+|ume-ignore:\s*[A-Za-z0-9_,-]+|type:\s*ignore\[[^\]]+\]|pyright:\s*\S+|pragma:\s*no\s+cover\b|fmt:\s*(?:off|on|skip)\b|isort:\s*\S+)",
@@ -180,6 +216,7 @@ K_RULE_CATALOG: dict[str, str] = {
     "UME-PY007": "Bare except: or silent except Exception: pass / ....",
     "UME-PY008": "Python boolean callable (-> bool) prefixed with should_, can_, supports_, or needs_ instead of is_/has_.",
     "UME-PY009": "Naive Python datetime.now() without tz= or deprecated datetime.utcnow(); use timezone-aware UTC.",
+    "UME-PY010": "Handler for a failure exception whose only statement returns None, nothing, an empty value, or False, passes, or exits 0.",
     "UME-SA001": "Legacy SQLAlchemy .query() usage.",
     "UME-SA002": "Legacy SQLAlchemy Column or declarative_base() outside migrations.",
     "UME-SA003": "SQLAlchemy relationship() missing explicit lazy= outside migrations.",
@@ -569,7 +606,7 @@ def _check_python_comments(checker: Checker, path: str, text: str, lines: list[s
                 "code comments are prohibited; express intent in names, types, tests, or knowledge docs",
                 lines,
             )
-    except tokenize.TokenError:
+    except tokenize.TokenError:  # noqa: UME-PY010
         return
 
 
@@ -625,6 +662,102 @@ def _is_broad_exception_type(handler_type: ast.expr | None) -> bool:
     return False
 
 
+def _check_swallowed_failures(checker: Checker, path: str, tree: ast.AST, lines: list[str]) -> None:
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for handler in _iter_own_except_handlers(function):
+            if _is_failure_handler_type(handler.type) and _is_silent_failure_body(handler):
+                checker.emit(
+                    path,
+                    handler.lineno,
+                    "UME-PY010",
+                    "handler turns a caught failure into a result that reads as success; "
+                    "re-raise or return a value that carries the error",
+                    lines,
+                )
+
+
+def _iter_own_except_handlers(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.ExceptHandler]:
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(node, ast.ExceptHandler) and node.type is not None:
+            yield node
+        pending.extend(ast.iter_child_nodes(node))
+
+
+def _is_failure_handler_type(handler_type: ast.expr | None) -> bool:
+    names = handler_type.elts if isinstance(handler_type, ast.Tuple) else [handler_type]
+    return any(_is_failure_exception_name(_terminal_name(name)) for name in names)
+
+
+def _terminal_name(node: ast.expr | None) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+def _is_failure_exception_name(name: str | None) -> bool:
+    if name is None:
+        return False
+    return not (
+        name in K_ABSENCE_EXCEPTION_NAMES
+        or name.endswith(K_ABSENCE_EXCEPTION_SUFFIXES)
+        or name.startswith(K_ABSENCE_EXCEPTION_PREFIXES)
+    )
+
+
+def _is_silent_failure_body(handler: ast.ExceptHandler) -> bool:
+    if len(handler.body) != 1:
+        return False
+    statement = handler.body[0]
+    if _is_noop_handler_body(handler.body):
+        return not _is_broad_exception_type(handler.type)
+    if isinstance(statement, ast.Return):
+        return statement.value is None or _is_empty_value(statement.value)
+    if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+        return _is_exit_zero_call(statement.value)
+    if isinstance(statement, ast.Raise) and isinstance(statement.exc, ast.Call):
+        return _terminal_name(statement.exc.func) == "SystemExit" and _has_zero_status(statement.exc)
+    return False
+
+
+def _is_empty_value(value: ast.expr) -> bool:
+    if isinstance(value, ast.Constant):
+        return value.value is None or value.value is False or value.value in ("", b"")
+    if isinstance(value, (ast.List, ast.Tuple)):
+        return not value.elts
+    if isinstance(value, ast.Dict):
+        return not value.keys
+    if isinstance(value, ast.Call):
+        return _call_name(value.func) in K_EMPTY_CONSTRUCTOR_CALLS and not value.args and not value.keywords
+    return False
+
+
+def _is_exit_zero_call(call: ast.Call) -> bool:
+    return _call_name(call.func) in K_EXIT_CALLS and _has_zero_status(call)
+
+
+def _has_zero_status(call: ast.Call) -> bool:
+    if not call.args:
+        return True
+    status = call.args[0]
+    return isinstance(status, ast.Constant) and (status.value == 0 or status.value is None) and status.value is not False
+
+
+def _call_name(func: ast.expr) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        return f"{func.value.id}.{func.attr}"
+    return None
+
+
 def _is_bool_annotation(annotation: ast.expr | None) -> bool:
     if annotation is None:
         return False
@@ -675,6 +808,7 @@ def _check_python(
     migration_path = _is_migration_path(path)
     if test_path:
         _check_python_test_patterns(checker, path, tree, lines)
+    _check_swallowed_failures(checker, path, tree, lines)
 
     if django_evidence or django_imported:
         for node in ast.walk(tree):

@@ -567,6 +567,56 @@ class ComprehensiveRuleCoverageTests(unittest.TestCase):
         self.assertIn("UME-PY007", self.rules("try:\n    work()\nexcept Exception:\n    pass\n"))
         self.assertNotIn("UME-PY007", self.rules("try:\n    work()\nexcept ValueError:\n    pass\n"))
 
+        swallow = "def run():\n    try:\n        return call()\n    except {kind}:\n        {body}\n"
+        for kind, body in [
+            ("ProviderError", "return None"),
+            ("K_FAILURES", "return"),
+            ("(KeyError, QuotaError)", "return []"),
+            ("Exception", "return False"),
+            ("httpx.HTTPError", "return {}"),
+            ("sqlite3.OperationalError", "return set()"),
+            ("TimeoutError", 'return b""'),
+            ("ConnectionError", "return None"),
+            ("subprocess.CalledProcessError", "return None"),
+            ("ProviderError", "pass"),
+            ("ProviderError", "sys.exit(0)"),
+            ("ProviderError", "raise SystemExit(0)"),
+        ]:
+            with self.subTest(kind=kind, body=body):
+                self.assertIn("UME-PY010", self.rules(swallow.format(kind=kind, body=body)))
+        for kind, body in [
+            ("(KeyError, FileNotFoundError)", "return None"),
+            ("OSError", "return False"),
+            ("SyntaxError", "return None"),
+            ("yaml.YAMLError", "return []"),
+            ("YAMLError", "return []"),
+            ("json.JSONDecodeError", "return None"),
+            ("S3ObjectMissingError", "return False"),
+            ("NoSuchKey", "return None"),
+            ("queue.Empty", "return None"),
+            ("ProviderError as exc", "return {'error': str(exc)}"),
+            ("ProviderError", "raise"),
+            ("ProviderError", "sys.exit(1)"),
+            ("ProviderError", "return 0"),
+        ]:
+            with self.subTest(kind=kind, body=body):
+                self.assertNotIn("UME-PY010", self.rules(swallow.format(kind=kind, body=body)))
+        self.assertNotIn(
+            "UME-PY010",
+            self.rules("def run():\n    try:\n        return call()\n    except ProviderError:\n        logger.warning('down')\n        return None\n"),
+        )
+        self.assertIn(
+            "UME-PY010",
+            self.rules("def find_user(key):\n    try:\n        return lookup(key)\n    except UserUnavailable:\n        return None\n"),
+        )
+        self.assertNotIn(
+            "UME-PY010",
+            self.rules("def find_user(key):\n    try:\n        return lookup(key)\n    except UserNotFoundError:\n        return None\n"),
+        )
+        broad_pass = self.rules("def run():\n    try:\n        call()\n    except Exception:\n        pass\n")
+        self.assertIn("UME-PY007", broad_pass)
+        self.assertNotIn("UME-PY010", broad_pass)
+
         self.assertIn("UME-PY008", self.rules("def should_retry() -> bool:\n    return True\n"))
         self.assertNotIn("UME-PY008", self.rules("def is_retryable() -> bool:\n    return True\n"))
 

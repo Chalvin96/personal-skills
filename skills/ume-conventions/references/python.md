@@ -13,11 +13,11 @@ These rules apply to Python regardless of web framework.
 ## Boundaries and errors
 
 - Type public function inputs and outputs; do not use `Any` to hide an unclear boundary.
-- Raise or translate errors at a clear boundary with logging and a deliberate recovery path (`UME-PY007` catches bare/silent `except`).
+- Raise or translate errors at a clear boundary with logging and a deliberate recovery path (`UME-PY007` catches bare/silent `except`; `UME-PY010` catches an unlogged handler that turns a caught failure into `None`, an empty value, `False`, or exit code 0).
 - Use context managers for files, locks, and resources needing cleanup; compute one timezone-aware UTC instant per flow (`UME-PY009` catches naive `datetime.now()`/`utcnow()`).
 - Use a bare `*` for keyword-only parameters when positional order is unclear; avoid `*args`/`**kwargs` unless arbitrary arguments are part of the contract.
 - Represent expected domain outcomes with explicit typed values; reserve exceptions for failure paths instead of boolean/`None` sentinels.
-- Syntactic rules (`UME-PY001`–`009`, `UME-NET001`) are enforced by `mechanical_check.py --list-rules`.
+- Syntactic rules (`UME-PY001`–`010`, `UME-NET001`) are enforced by `mechanical_check.py --list-rules`.
 
 ## Structure and naming
 
