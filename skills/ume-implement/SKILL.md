@@ -74,4 +74,6 @@ Before writing the final report:
 - Behaviour choices made (including inherited defaults and fallbacks);
 - Remaining gaps.
 
+Before sending, pipe the report into [check_final_report.py](scripts/check_final_report.py) (`python3 <ume-implement>/scripts/check_final_report.py --repo <worktree> < report.md`) and fix every line it prints.
+
 Call the task done only when every claim maps to code and a check result or named gap, and the diff holds only the requested change.

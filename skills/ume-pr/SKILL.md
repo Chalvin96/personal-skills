@@ -33,6 +33,10 @@ and wait for confirmation before dividing anything.
 Follow [the PR body format](references/pr-body.md). When the work came from an
 issue, end the body with `Closes #<issue>` so the merge closes it.
 
+Before publishing, run [check_final_report.py](../ume-implement/scripts/check_final_report.py)
+(`python3 <ume-implement>/scripts/check_final_report.py --pr-body --repo <worktree> < body.md`)
+and fix every line it prints.
+
 ## Proof gate
 
 Apply the [proof gate](../ume-implement/references/proof-gate.md) before publication or merge.
