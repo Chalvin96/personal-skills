@@ -83,3 +83,5 @@ Follow [comment-format.md](references/comment-format.md). Open with findings (`c
 6. one verdict: `Approve`, `Request changes`, or `Comment` (follow [posting.md](references/posting.md) for GitHub self-authored verdict rules and authorized posting).
 
 If `simplified-technical-english` is installed, run finished prose through it while keeping code, paths, identifiers, severities, and quotes byte-for-byte.
+
+Before handing back, pipe the finished review into [check_review_output.py](scripts/check_review_output.py) (`python3 <ume-review>/scripts/check_review_output.py < review.md`; add `--inline` for each inline PR comment body) and fix every line it prints.
