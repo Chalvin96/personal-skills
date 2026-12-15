@@ -1,7 +1,7 @@
 ---
 type: Coding Convention
 title: Reliability under repetition and sharing
-description: Rules for work that can run twice, crash halfway, or race with other writers, and for removing shared interfaces without breaking consumers.
+description: Rules for work that can run twice, crash halfway, race with other writers, or catch a failure the caller must see, and for removing shared interfaces without breaking consumers.
 tags: [coding-convention, reliability, idempotency, concurrency, compatibility]
 status: active
 ---
@@ -44,6 +44,17 @@ once and can stop between any two of its effects.
 Start by naming the writers that can actually run at the same time. Rules
 follow from that list, not from a general worry about concurrency.
 
+- Count as writers the callers of any resource they now share: a new shared
+  file, connection, table, directory, or record, or several per-run,
+  per-request, or per-tenant ones collapsed into one. The diff need not
+  mention concurrency for this to hold.
+- Name one serialization point that spans every writer. A lock, connection,
+  or transaction held per instance serializes only that instance. A store's
+  own locking counts only when a blocked writer waits instead of failing:
+  SQLite, for one, raises "database is locked" at once, whatever the busy
+  timeout, when a read transaction upgrades to a write or two connections
+  switch the journal mode together.
+
 - When two writers produce independent results, give them separate owned
   rows, keys, or files instead of one shared record they both overwrite.
 - When one canonical record is a real invariant, enforce it with a mechanism
@@ -61,6 +72,16 @@ follow from that list, not from a general worry about concurrency.
 - Keep a lock only as long as the invariant needs it, and keep required locks;
   partitioning one writer's data is an option only when the domain genuinely
   permits it.
+
+## Failures the caller must see
+
+When code catches a failure and carries on, hand the last consumer (report,
+response, exit code, stored record) a result that says the work failed:
+re-raise, return an outcome that carries the error, or exit non-zero. Reserve
+`None`, `False`, an empty collection, a default, and exit code 0 for absence
+the code actually observed; a consumer reads them as "found nothing". A
+docstring that calls the fallback intended leaves the consumer's view
+unchanged. `UME-PY010` catches the common Python shape.
 
 ## Removing a shared interface
 

@@ -34,7 +34,8 @@ Match the behavior being changed and read only the named section (bounded read t
 | Change kind | Section |
 | --- | --- |
 | Duplicate delivery, retries, or partial failure around external effects | [Work that can arrive twice or stop midway](references/reliability.md#work-that-can-arrive-twice-or-stop-midway) |
-| Concurrent writers, stale ORM objects, partial-field writes | [State written by more than one writer](references/reliability.md#state-written-by-more-than-one-writer) |
+| Concurrent writers, per-caller resources merged into one, stale ORM objects, partial-field writes | [State written by more than one writer](references/reliability.md#state-written-by-more-than-one-writer) |
+| Catching a failure and carrying on | [Failures the caller must see](references/reliability.md#failures-the-caller-must-see) |
 | Deleting or replacing a shared interface | [Removing a shared interface](references/reliability.md#removing-a-shared-interface) |
 | New status, flag, or second representation of domain state | [Domain shape](references/data-modeling.md#domain-shape) |
 | Producer vs consumer data ownership | [Data ownership](references/data-modeling.md#data-ownership) |

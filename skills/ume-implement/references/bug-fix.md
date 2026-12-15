@@ -12,6 +12,9 @@ Answer each question before the fix is called done.
 - **Does the reproduction pass now?** Record both the pre-fix failing test
   output and the post-fix passing output at final head, without weakening the
   test.
+- **What does each caught error hand on?** A failure, visible to the last
+  consumer, per
+  [failures the caller must see](../../ume-conventions/references/reliability.md#failures-the-caller-must-see).
 - **Where else does this pattern live?** Search the codebase for the same
   shape of bug; fix the copies or file them.
 - **What is known to have failed before?** Only what was watched failing.

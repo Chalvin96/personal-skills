@@ -33,7 +33,8 @@ record `fallback: main reviewer` for each lane.
 
 Use one independent subagent when the changed diff includes a public or
 integration boundary involving persistence, transactions, authorization,
-shared state, concurrency, public contracts, migrations, or external effects.
+shared state (including per-caller resources merged into one), concurrency,
+public contracts, migrations, or external effects.
 Give it only the changed boundary files and the direct context needed to answer
 the four numbered questions in [Contract & State](contract-and-state.md).
 Request grounded defects, missing failure paths, and contract or state risks

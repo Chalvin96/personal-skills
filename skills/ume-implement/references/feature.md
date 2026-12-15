@@ -11,6 +11,13 @@ not from the ticket.
   fields each one gains.
 - **What if it stops halfway?** Which writes survive a failure between two
   steps, and what a retry then does to them.
+- **Who shares it now?** For each resource that callers running at the same
+  time now share, new or merged from per-caller ones, list those callers and
+  name what serializes them, per
+  [state written by more than one writer](../../ume-conventions/references/reliability.md#state-written-by-more-than-one-writer).
+- **What does each caught error hand on?** A failure, visible to the last
+  consumer, per
+  [failures the caller must see](../../ume-conventions/references/reliability.md#failures-the-caller-must-see).
 - **Which permission rules govern it?** The authorization each caller
   already passed must still hold on the new path.
 - **What proves each caller?** A real scenario per caller: pytest on the

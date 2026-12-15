@@ -63,7 +63,7 @@ Before Pass 3, record two triggers (do not dispatch subagents during Pass 2):
 Read the diff yourself; do not delegate the general review. At the start of Pass 3, dispatch each applicable role from [subagent-reviews.md](references/subagent-reviews.md) at most once (combined naming/spec role if either Pass 2 trigger applies; elevated-risk independent role if its trigger applies). Follow each role's stated fallback if unavailable.
 
 - **Second opinion:** if asked for another agent's opinion, send a read-only findings-only brief, verify every returned finding against source, and state which held up.
-- **Boundary & state:** when changed code touches a public/integration boundary, persistent/shared state, transactions, or external effects, follow [contract-and-state.md](references/contract-and-state.md).
+- **Boundary & state:** when changed code touches a public/integration boundary, persistent/shared state (including per-caller resources merged into one), transactions, or external effects, follow [contract-and-state.md](references/contract-and-state.md).
 - **Tests:** review production code and tests together using [testing.md](../ume-conventions/references/testing.md) (scenarios, independent oracles, isolation, observable outcomes, raw command results).
 
 ## Pass 4: simplicity & UI review
